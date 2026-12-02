@@ -110,6 +110,24 @@ fn take_over_from_app(rt: &tokio::runtime::Runtime, dir: &Path) -> Option<Instan
             return Some(i);
         }
     }
+    // The app did not answer, so it is stuck. The database is crash-safe; end it and take over.
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/F", "/IM", "seamless-download-manager.exe"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(250));
+        if let Some(i) = claim_instance() {
+            return Some(i);
+        }
+    }
     None
 }
 

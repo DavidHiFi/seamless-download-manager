@@ -485,8 +485,8 @@ impl Manager {
     }
 
     /// Scans and unpacks a finished file off the async threads, then shows one pop-up.
-    fn after_finish(self: &Arc<Self>, id: i64, path: PathBuf) {
-        let s = self.lock().settings.clone();
+    /// Called with the state lock held, so it takes the settings rather than locking again.
+    fn after_finish(self: &Arc<Self>, id: i64, path: PathBuf, s: Settings) {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let scan = s.scan_downloads && wants_scan(&name);
         let extract = s.extract_archives && is_archive(&name);
@@ -1157,7 +1157,7 @@ impl Manager {
                     item.date_finished = Some(now_ms());
                 });
                 self.emit(ManagerEvent::Done { id, ok: true });
-                self.after_finish(id, done.path.clone());
+                self.after_finish(id, done.path.clone(), st.settings.clone());
                 if !queues_changed.is_empty() {
                     self.emit(ManagerEvent::QueuesChanged);
                 }
