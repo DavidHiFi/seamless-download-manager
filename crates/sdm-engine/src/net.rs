@@ -144,20 +144,21 @@ pub(crate) struct Probed {
 }
 
 /// One GET with `Range: bytes=0-`. The open response comes back so a job can keep
-/// streaming it as part 0.
+/// streaming it as part 0. `url` is the link to ask; a job may probe a mirror.
 pub(crate) async fn probe_request(
     inner: &EngineInner,
     spec: &JobSpec,
     headers: &HeaderMap,
+    url: &str,
 ) -> Result<Probed, EngineError> {
-    url::Url::parse(&spec.url).map_err(|_| EngineError::Other("that is not a valid link".into()))?;
-    let mut resp = get(inner, spec, headers, &spec.url)
+    url::Url::parse(url).map_err(|_| EngineError::Other("that is not a valid link".into()))?;
+    let mut resp = get(inner, spec, headers, url)
         .header(RANGE, "bytes=0-")
         .send()
         .await
         .map_err(|e| net_err(&e))?;
     if resp.status().as_u16() == 416 {
-        resp = get(inner, spec, headers, &spec.url).send().await.map_err(|e| net_err(&e))?;
+        resp = get(inner, spec, headers, url).send().await.map_err(|e| net_err(&e))?;
     }
     let status = resp.status().as_u16();
     let needs_auth = status == 401;

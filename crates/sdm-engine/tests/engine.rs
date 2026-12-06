@@ -52,6 +52,8 @@ struct Opts {
     delay: Option<u64>,
     drop_at: Option<u64>,
     change_after: Option<u64>,
+    /// Refuse with 403 from this hit on, so a retry lands on an expired link.
+    gone_after: Option<u64>,
 }
 
 struct Extra {
@@ -68,6 +70,9 @@ fn parse_range(value: &str, size: u64) -> Option<(u64, u64)> {
 
 fn respond(fx: &Fixture, size: u64, opts: &Opts, req: &HeaderMap, extra: Extra) -> Response {
     let hit = fx.hits.fetch_add(1, Ordering::SeqCst);
+    if opts.gone_after.is_some_and(|n| hit >= n) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let version: u8 = match opts.change_after {
         Some(n) if hit >= n => 2,
         _ => 1,
@@ -134,6 +139,20 @@ async fn file(
     req: HeaderMap,
 ) -> Response {
     respond(&fx, size, &opts, &req, Extra { headers: vec![] })
+}
+
+/// Same bytes as `/f`, so a job may switch between them mid-download.
+async fn mirror_file(
+    State(fx): State<Arc<Fixture>>,
+    UrlPath(size): UrlPath<u64>,
+    Query(opts): Query<Opts>,
+    req: HeaderMap,
+) -> Response {
+    respond(&fx, size, &opts, &req, Extra { headers: vec![] })
+}
+
+async fn gone() -> Response {
+    StatusCode::FORBIDDEN.into_response()
 }
 
 async fn named(State(fx): State<Arc<Fixture>>, UrlPath(_name): UrlPath<String>, req: HeaderMap) -> Response {
@@ -208,6 +227,8 @@ async fn serve() -> (String, Arc<Fixture>) {
     let fx = Arc::new(Fixture::default());
     let app = Router::new()
         .route("/f/{size}", get(file))
+        .route("/g/{size}", get(mirror_file))
+        .route("/gone", get(gone))
         .route("/named/{name}", get(named))
         .route("/disp/{kind}", get(disposition))
         .route("/redirect/{n}", get(redirect))
@@ -795,4 +816,54 @@ async fn hls_refuses_encrypted_streams() {
 #[test]
 fn header_value_type_is_available() {
     let _ = HeaderValue::from_static("x");
+}
+
+rt! {
+async fn a_dead_link_falls_back_to_its_mirror() {
+    let (base, _) = serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = spec(format!("{base}/f/1048576"), dir.path());
+    s.threads = 2;
+    s.mirrors = vec![format!("{base}/g/1048576")];
+    let run = finish(engine().start(s, None)).await;
+    let done = run.completed();
+    assert_eq!(done.size, MIB);
+    assert_eq!(sha(&read(&done.path)), expected_hash(1, MIB));
+}
+}
+
+rt! {
+async fn an_expired_link_waits_for_a_fresh_one() {
+    let (base, _) = serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    // The first response dies at once and every later one is refused, so the job has
+    // nowhere to go and must ask for a fresh link before it may carry on.
+    let mut s = spec(format!("{base}/f/65536?drop_at=0&gone_after=1"), dir.path());
+    s.threads = 1;
+    s.link_wait_secs = 5;
+    let eng = engine();
+    let mut handle = eng.start(s, None);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut saw_expired = false;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let ev = tokio::time::timeout(left, handle.events.recv())
+            .await
+            .expect("the job took longer than 30 s")
+            .expect("the job ended without an expired-link event");
+        match ev {
+            Event::LinkExpired { .. } => {
+                saw_expired = true;
+                handle.refresh_link(format!("{base}/g/65536"));
+            }
+            Event::Failed { error, .. } => panic!("the job gave up instead of waiting: {error}"),
+            Event::Completed(_) => break,
+            Event::Paused(_) => break,
+            _ => {}
+        }
+    }
+    assert!(saw_expired, "the engine never asked for a fresh link");
+    let done = std::fs::read(dir.path().join("65536")).unwrap_or_default();
+    assert_eq!(done.len(), 65536, "the fresh link did not finish the file");
+}
 }

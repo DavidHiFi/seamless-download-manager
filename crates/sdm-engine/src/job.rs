@@ -51,7 +51,7 @@ impl Shell {
     ) -> Self {
         let headers = net::build_headers(&spec, &inner.cfg);
         let limit = Arc::new(SpeedLimiter::new(spec.speed_limit));
-        let threads = spec.threads.max(1);
+        let threads = spec.threads.max(1).min(crate::MAX_CONNECTIONS);
         Self { inner, spec, tx, ctrl, headers, limit, threads }
     }
 
@@ -63,7 +63,12 @@ impl Shell {
         match c {
             Control::Pause => return Some(Stop::Paused),
             Control::SetSpeedLimit(rate) => self.limit.set_rate(rate),
-            Control::SetThreads(n) => self.threads = n.max(1),
+            Control::SetThreads(n) => self.threads = n.max(1).min(crate::MAX_CONNECTIONS),
+            Control::RefreshLink(url) => {
+                self.spec.url = url;
+                // A fresh link needs fresh validator expectations; the job restarts clean.
+                self.spec.mirrors.clear();
+            }
         }
         None
     }
@@ -90,7 +95,7 @@ impl Shell {
     async fn probe_retrying(&mut self) -> Result<Probed, Stop> {
         let mut failures = 0;
         loop {
-            let err = match net::probe_request(&self.inner, &self.spec, &self.headers).await {
+            let err = match net::probe_request(&self.inner, &self.spec, &self.headers, &self.spec.url).await {
                 Ok(p) => return Ok(p),
                 Err(e) => e,
             };
@@ -101,6 +106,30 @@ impl Shell {
             self.emit(Event::Retrying { attempt: failures, error: err });
             if let Some(stop) = self.wait(backoff(failures)).await {
                 return Err(stop);
+            }
+        }
+    }
+
+    /// Tell the listener the link expired and wait for a fresh one, swapping it into
+    /// the spec. True when a fresh link arrived; false on timeout, pause or cancel.
+    async fn wait_for_fresh_link(&mut self, state: ResumeState) -> bool {
+        self.emit(Event::LinkExpired { state });
+        let secs = self.spec.link_wait_secs.min(u64::from(u32::MAX));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep_until(deadline) => return false,
+                msg = self.ctrl.recv() => match msg {
+                    None => return false,
+                    Some(Control::Pause) => return false,
+                    Some(Control::RefreshLink(url)) => {
+                        self.spec.url = url;
+                        self.spec.mirrors.clear();
+                        return true;
+                    }
+                    Some(Control::SetSpeedLimit(rate)) => self.limit.set_rate(rate),
+                    Some(Control::SetThreads(n)) => self.threads = n.max(1).min(crate::MAX_CONNECTIONS),
+                },
             }
         }
     }
@@ -208,6 +237,43 @@ impl PartCell {
     }
 }
 
+/// The links that serve one job: the main link plus any mirrors. A link that refuses
+/// connections is marked bad and skipped for the rest of the job.
+struct Sources {
+    urls: Vec<String>,
+    bad: Mutex<Vec<bool>>,
+}
+
+impl Sources {
+    fn new(spec: &JobSpec) -> Self {
+        let mut urls = vec![spec.url.clone()];
+        urls.extend(spec.mirrors.iter().filter(|m| !m.trim().is_empty()).cloned());
+        let bad = vec![false; urls.len()];
+        Self { urls, bad: Mutex::new(bad) }
+    }
+
+    /// Live links as (index, url) pairs, rotated by the attempt number so retries and
+    /// new parts spread across the mirrors.
+    fn order(&self, round: u32) -> Vec<(usize, &str)> {
+        let bad = self.bad.lock().unwrap_or_else(|e| e.into_inner());
+        let mut live: Vec<(usize, &str)> =
+            self.urls.iter().enumerate().filter(|(i, _)| !bad[*i]).map(|(i, u)| (i, u.as_str())).collect();
+        if live.len() > 1 {
+            let shift = (round as usize) % live.len();
+            live.rotate_left(shift);
+        }
+        live
+    }
+
+    fn mark_bad(&self, idx: usize) {
+        let mut bad = self.bad.lock().unwrap_or_else(|e| e.into_inner());
+        let live_left = bad.iter().filter(|b| !**b).count();
+        if idx < bad.len() && live_left > 1 {
+            bad[idx] = true;
+        }
+    }
+}
+
 struct Ctx {
     inner: Arc<EngineInner>,
     spec: JobSpec,
@@ -218,6 +284,7 @@ struct Ctx {
     resumable: bool,
     total: Option<u64>,
     tx: mpsc::UnboundedSender<Event>,
+    sources: Arc<Sources>,
 }
 
 enum WorkerEnd {
@@ -263,21 +330,35 @@ fn check_status(ctx: &Ctx, resp: &Response, start: u64) -> Result<(), EngineErro
     }
 }
 
-async fn request_part(ctx: &Ctx, cell: &PartCell) -> Result<Response, EngineError> {
+async fn request_part(ctx: &Ctx, cell: &PartCell, round: u32) -> Result<Response, EngineError> {
     let span = cell.snapshot();
-    let mut rb = net::get(&ctx.inner, &ctx.spec, &ctx.headers, &ctx.spec.url);
-    if ctx.resumable {
-        rb = rb.header(RANGE, format!("bytes={}-{}", span.current, span.to));
-        let validator = ctx.validator.etag.as_ref().or(ctx.validator.last_modified.as_ref());
-        if let Some(v) = validator
-            && let Ok(v) = HeaderValue::from_str(v)
-        {
-            rb = rb.header(IF_RANGE, v);
+    let mut last: Option<EngineError> = None;
+    for (idx, url) in ctx.sources.order(round) {
+        let mut rb = net::get(&ctx.inner, &ctx.spec, &ctx.headers, url);
+        if ctx.resumable {
+            rb = rb.header(RANGE, format!("bytes={}-{}", span.current, span.to));
+            let validator = ctx.validator.etag.as_ref().or(ctx.validator.last_modified.as_ref());
+            if let Some(v) = validator
+                && let Ok(v) = HeaderValue::from_str(v)
+            {
+                rb = rb.header(IF_RANGE, v);
+            }
+        }
+        match rb.send().await {
+            Ok(resp) => {
+                // The server answered, so the link works: never blame this link below.
+                return check_status(ctx, &resp, span.current).map(|()| resp);
+            }
+            Err(e) => {
+                let err = net_err(&e);
+                // A link that refuses connections is dropped for the rest of the job;
+                // the next try goes through a mirror.
+                ctx.sources.mark_bad(idx);
+                last = Some(err);
+            }
         }
     }
-    let resp = rb.send().await.map_err(|e| net_err(&e))?;
-    check_status(ctx, &resp, span.current)?;
-    Ok(resp)
+    Err(last.unwrap_or(EngineError::Network("there is no link to fetch from".into())))
 }
 
 async fn flush(ctx: &Arc<Ctx>, cell: &PartCell, buf: &mut Vec<u8>) -> Result<(), EngineError> {
@@ -378,7 +459,7 @@ async fn worker(
         let mut progressed = false;
         let result = match first.take() {
             Some(resp) => stream_part(&ctx, &cell, resp, &mut stop, &mut progressed).await,
-            None => match request_part(&ctx, &cell).await {
+            None => match request_part(&ctx, &cell, failures).await {
                 Ok(resp) => stream_part(&ctx, &cell, resp, &mut stop, &mut progressed).await,
                 Err(e) => Err(e),
             },
@@ -501,7 +582,19 @@ impl Job {
     }
 
     async fn fresh(mut sh: Shell, reuse: Option<(PathBuf, String)>) -> Result<Job, Stop> {
-        let probed = sh.probe_retrying().await?;
+        let probed = match sh.probe_retrying().await {
+            Ok(p) => p,
+            Err(Stop::Failed(error @ EngineError::Http { status: 403 | 410 })) if sh.spec.link_wait_secs > 0 => {
+                // The link may be expired before anything was downloaded; hold the job
+                // for a fresh one instead of failing straight away.
+                let hint = sh.spec.file_name.clone().unwrap_or_default();
+                if !sh.wait_for_fresh_link(ResumeState { file_name: hint, ..ResumeState::default() }).await {
+                    return Err(Stop::Failed(error));
+                }
+                sh.probe_retrying().await?
+            }
+            Err(stop) => return Err(stop),
+        };
         if probed.info.needs_auth {
             return Err(Stop::Failed(EngineError::Http { status: 401 }));
         }
@@ -511,6 +604,10 @@ impl Job {
         }
         .map_err(Stop::Failed)?;
         sh.emit(Event::Probed(probed.info.clone()));
+        // Start with the connection count that measured fastest on this host before.
+        if let Some(learned) = sh.inner.learned_threads(&sh.spec.url) {
+            sh.threads = learned;
+        }
         let mut job = Job {
             sh,
             file_name: claimed.file_name,
@@ -638,6 +735,7 @@ impl Job {
             resumable: self.resumable,
             total: self.total,
             tx: self.sh.tx.clone(),
+            sources: Arc::new(Sources::new(&self.sh.spec)),
         });
         let mut set: JoinSet<(u64, WorkerEnd)> = JoinSet::new();
         let mut active: HashSet<u64> = HashSet::new();
@@ -676,9 +774,15 @@ impl Job {
                     Some(Control::Pause) => reason = Some(Reason::Pause),
                     Some(Control::SetSpeedLimit(rate)) => self.sh.limit.set_rate(rate),
                     Some(Control::SetThreads(n)) => {
-                        target = n.max(1);
+                        target = n.max(1).min(crate::MAX_CONNECTIONS);
                         self.sh.threads = target;
                         self.fill(&ctx, &mut set, &mut active, &mut first, &stop_rx, target);
+                    }
+                    Some(Control::RefreshLink(url)) => {
+                        // Between rounds a fresh link just swaps in; the restart path
+                        // handles the pause-free swap when the session is already over.
+                        self.sh.spec.url = url;
+                        self.sh.spec.mirrors.clear();
                     }
                 },
                 _ = tick.tick() => {
@@ -711,6 +815,13 @@ impl Job {
         self.apply_probe(&probed.info, probed.response).map_err(Stop::Failed)
     }
 
+    /// Tell the listener the link expired and wait for a fresh one. `Some(())` when a
+    /// fresh link arrived, `None` on timeout, pause or cancel.
+    async fn wait_for_fresh_link(&mut self) -> Option<()> {
+        let state = self.state();
+        self.sh.wait_for_fresh_link(state).await.then_some(())
+    }
+
     async fn sync(&self) {
         let file = self.file.clone();
         let _ = tokio::task::spawn_blocking(move || file.sync_data()).await;
@@ -735,6 +846,27 @@ impl Job {
                 }
                 End::Cancelled => return,
                 End::Failed(error) => {
+                    // An expired link gets one chance to be refreshed while the job waits.
+                    if self.sh.spec.link_wait_secs > 0
+                        && matches!(error, EngineError::Http { status: 403 | 410 })
+                    {
+                        match self.wait_for_fresh_link().await {
+                            Some(()) => {
+                                self.sh.emit(Event::Retrying {
+                                    attempt: 1,
+                                    error: EngineError::Other("continuing with the fresh link".into()),
+                                });
+                                end = match self.restart().await {
+                                    Ok(()) => self.session().await,
+                                    Err(Stop::Paused) => End::Paused,
+                                    Err(Stop::Cancelled) => End::Cancelled,
+                                    Err(Stop::Failed(e)) => End::Failed(e),
+                                };
+                                continue;
+                            }
+                            None => {}
+                        }
+                    }
                     self.sync().await;
                     let state = self.state();
                     self.sh.emit(Event::Failed { error, state });
@@ -784,6 +916,8 @@ impl Job {
         let (path, file_name) =
             files::finalize(&self.working_path, &self.file_name, self.sh.spec.on_exists)?;
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(downloaded);
+        // Teach the host table: this connection count delivered at this speed.
+        self.sh.inner.note_host(&self.sh.spec.url, self.sh.threads, self.speed);
         self.sh.emit(Event::Progress(self.progress(0)));
         self.sh.emit(Event::Completed(Completed { path, file_name, size }));
         Ok(())

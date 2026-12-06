@@ -3,8 +3,9 @@
 //! The public types in this file are the contract the rest of the app codes against.
 //! Keep their names and fields; add fields only with a `Default`-friendly value.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -14,10 +15,15 @@ mod doh;
 mod files;
 mod hls;
 mod job;
+
+/// Most connections one download may open. Servers that allow ranges benefit; anything
+/// past this just adds overhead.
+pub(crate) const MAX_CONNECTIONS: u32 = 32;
 mod limiter;
 mod meter;
 mod names;
 mod net;
+mod torrent;
 pub use limiter::SpeedLimiter;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -61,6 +67,7 @@ pub enum SourceKind {
     #[default]
     Http,
     Hls,
+    Torrent,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -76,6 +83,9 @@ pub enum OnExists {
 pub struct JobSpec {
     pub kind: SourceKind,
     pub url: String,
+    /// Other links that serve the same file. Parts are fetched through all of them;
+    /// a link that stops answering is dropped for the rest of the job.
+    pub mirrors: Vec<String>,
     /// Request headers from the browser (Cookie, Referer, ...). Host, Range, If-* and
     /// Accept-Encoding are dropped by the engine.
     pub headers: Vec<(String, String)>,
@@ -96,6 +106,9 @@ pub struct JobSpec {
     pub temp_suffix: Option<String>,
     pub apply_server_mtime: bool,
     pub on_exists: OnExists,
+    /// Seconds to wait for a fresh link when the server says the old one expired.
+    /// 0 turns the wait off.
+    pub link_wait_secs: u64,
 }
 
 impl JobSpec {
@@ -103,6 +116,7 @@ impl JobSpec {
         Self {
             kind: SourceKind::Http,
             url: url.into(),
+            mirrors: Vec::new(),
             headers: Vec::new(),
             referrer: None,
             user_agent: None,
@@ -118,6 +132,7 @@ impl JobSpec {
             temp_suffix: None,
             apply_server_mtime: false,
             on_exists: OnExists::Number,
+            link_wait_secs: 0,
         }
     }
 }
@@ -219,6 +234,9 @@ pub enum Event {
     /// Retrying after an error; `attempt` starts at 1.
     Retrying { attempt: u32, error: EngineError },
     Completed(Completed),
+    /// The server said the link expired (403 or 410). The job waits `link_wait_secs`
+    /// for `JobHandle::refresh_link` with a fresh link for the same file, then fails.
+    LinkExpired { state: ResumeState },
     /// Final failure. The state lets the user resume by hand.
     Failed { error: EngineError, state: ResumeState },
 }
@@ -232,6 +250,8 @@ pub(crate) enum Control {
     Pause,
     SetSpeedLimit(u64),
     SetThreads(u32),
+    /// Carry on with a fresh link for the same file after it expired.
+    RefreshLink(String),
 }
 
 impl JobHandle {
@@ -244,6 +264,10 @@ impl JobHandle {
     pub fn set_threads(&self, threads: u32) {
         let _ = self.control.send(Control::SetThreads(threads));
     }
+    /// Hand the job a fresh link after `LinkExpired` was sent.
+    pub fn refresh_link(&self, url: String) {
+        let _ = self.control.send(Control::RefreshLink(url));
+    }
 }
 
 #[derive(Clone)]
@@ -251,21 +275,62 @@ pub struct Engine {
     inner: Arc<EngineInner>,
 }
 
+/// What a host has delivered so far, so the next download to it can start with a
+/// connection count that worked before.
+#[derive(Default)]
+pub(crate) struct HostStat {
+    samples: Vec<(u32, f64)>,
+}
+
+impl HostStat {
+    fn note(&mut self, threads: u32, mibs: f64) {
+        self.samples.push((threads, mibs));
+        if self.samples.len() > 8 {
+            self.samples.remove(0);
+        }
+    }
+
+    fn learned(&self) -> Option<u32> {
+        self.samples
+            .iter()
+            .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(t, _)| *t)
+    }
+}
+
 pub(crate) struct EngineInner {
     pub(crate) cfg: EngineConfig,
     pub(crate) client: reqwest::Client,
+    pub(crate) hosts: Mutex<HashMap<String, HostStat>>,
+}
+
+impl EngineInner {
+    /// The connection count that measured fastest on this host, if enough runs happened.
+    pub(crate) fn learned_threads(&self, url: &str) -> Option<u32> {
+        let host = url::Url::parse(url).ok()?.host_str()?.to_ascii_lowercase();
+        let hosts = self.hosts.lock().unwrap_or_else(|e| e.into_inner());
+        hosts.get(&host)?.learned().map(|t| t.clamp(1, MAX_CONNECTIONS))
+    }
+
+    pub(crate) fn note_host(&self, url: &str, threads: u32, bytes_per_sec: u64) {
+        let Ok(parsed) = url::Url::parse(url) else { return };
+        let Some(host) = parsed.host_str().map(|h| h.to_ascii_lowercase()) else { return };
+        let mibs = bytes_per_sec as f64 / (1024.0 * 1024.0);
+        let mut hosts = self.hosts.lock().unwrap_or_else(|e| e.into_inner());
+        hosts.entry(host).or_default().note(threads.max(1), mibs);
+    }
 }
 
 impl Engine {
     pub fn new(cfg: EngineConfig) -> Result<Self, EngineError> {
         let client = net::build_client(&cfg)?;
-        Ok(Self { inner: Arc::new(EngineInner { cfg, client }) })
+        Ok(Self { inner: Arc::new(EngineInner { cfg, client, hosts: Mutex::new(HashMap::new()) }) })
     }
 
     /// Ask the server about a link without downloading it (add dialog).
     pub async fn probe(&self, spec: &JobSpec) -> Result<ProbeInfo, EngineError> {
         let headers = net::build_headers(spec, &self.inner.cfg);
-        let probed = net::probe_request(&self.inner, spec, &headers).await?;
+        let probed = net::probe_request(&self.inner, spec, &headers, &spec.url).await?;
         Ok(probed.info)
     }
 
@@ -278,6 +343,7 @@ impl Engine {
             match spec.kind {
                 SourceKind::Http => job::run(inner, spec, resume, events_tx, control_rx).await,
                 SourceKind::Hls => hls::run(inner, spec, resume, events_tx, control_rx).await,
+                SourceKind::Torrent => torrent::run(inner, spec, resume, events_tx, control_rx).await,
             }
         });
         JobHandle { events, control }
@@ -302,4 +368,13 @@ pub fn file_name_from_disposition(value: &str) -> Option<String> {
 /// Last non-empty URL path segment, percent-decoded.
 pub fn file_name_from_url(url: &str) -> Option<String> {
     names::file_name_from_url(url)
+}
+
+/// The `dn` (display name) from a magnet link, percent-decoded.
+pub fn magnet_display_name(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("magnet:?")?;
+    rest.split('&')
+        .find_map(|p| p.strip_prefix("dn="))
+        .map(|v| percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned())
+        .filter(|s| !s.trim().is_empty())
 }
