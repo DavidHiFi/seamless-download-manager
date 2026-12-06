@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::dpapi;
 use crate::model::{Category, DownloadItem, PowerAction, Queue, ResumeState, Schedule, SourceKind, Status};
 
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -21,7 +21,7 @@ struct Secrets {
 }
 
 const DOWNLOAD_COLUMNS: &str = "id, url, kind, referrer, user_agent, secrets, folder, name, name_locked, size, downloaded, status, error, \
-     date_added, date_started, date_finished, queue_id, category_id, threads, speed_limit, checksum, resume";
+     date_added, date_started, date_finished, queue_id, category_id, threads, speed_limit, checksum, resume, mirrors";
 
 fn seal(item: &DownloadItem) -> Result<Option<Vec<u8>>> {
     if item.headers.is_empty() && item.basic_auth.is_none() {
@@ -46,6 +46,7 @@ fn kind_str(kind: SourceKind) -> &'static str {
     match kind {
         SourceKind::Http => "http",
         SourceKind::Hls => "hls",
+        SourceKind::Torrent => "torrent",
     }
 }
 
@@ -54,10 +55,15 @@ fn row_to_item(row: &Row<'_>) -> rusqlite::Result<DownloadItem> {
     let kind: String = row.get(2)?;
     let status: String = row.get(11)?;
     let resume: Option<String> = row.get(21)?;
+    let mirrors: String = row.get(22)?;
     Ok(DownloadItem {
         id: row.get(0)?,
         url: row.get(1)?,
-        kind: if kind == "hls" { SourceKind::Hls } else { SourceKind::Http },
+        kind: match kind.as_str() {
+            "hls" => SourceKind::Hls,
+            "torrent" => SourceKind::Torrent,
+            _ => SourceKind::Http,
+        },
         referrer: row.get(3)?,
         user_agent: row.get(4)?,
         headers: secrets.headers,
@@ -78,6 +84,7 @@ fn row_to_item(row: &Row<'_>) -> rusqlite::Result<DownloadItem> {
         speed_limit: row.get::<_, i64>(19)? as u64,
         checksum: row.get(20)?,
         resume: resume.and_then(|text| serde_json::from_str::<ResumeState>(&text).ok()),
+        mirrors: serde_json::from_str(&mirrors).unwrap_or_default(),
     })
 }
 
@@ -146,6 +153,9 @@ impl Store {
         if version < 2 {
             conn.execute_batch("ALTER TABLE queues ADD COLUMN power_action TEXT NOT NULL DEFAULT 'none';")?;
         }
+        if version < 3 {
+            conn.execute_batch("ALTER TABLE downloads ADD COLUMN mirrors TEXT NOT NULL DEFAULT '[]';")?;
+        }
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(Store { conn: Mutex::new(conn) })
     }
@@ -160,7 +170,7 @@ impl Store {
         let resume = item.resume.as_ref().map(serde_json::to_string).transpose()?;
         let conn = self.conn();
         conn.execute(
-            &format!("INSERT INTO downloads ({DOWNLOAD_COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)"),
+            &format!("INSERT INTO downloads ({DOWNLOAD_COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)"),
             params![
                 (item.id != 0).then_some(item.id),
                 item.url,
@@ -184,6 +194,7 @@ impl Store {
                 item.speed_limit as i64,
                 item.checksum,
                 resume,
+                serde_json::to_string(&item.mirrors)?,
             ],
         )?;
         Ok(if item.id != 0 { item.id } else { conn.last_insert_rowid() })
@@ -195,7 +206,7 @@ impl Store {
         self.conn().execute(
             "UPDATE downloads SET url=?2, kind=?3, referrer=?4, user_agent=?5, secrets=?6, folder=?7, name=?8, name_locked=?9, size=?10, \
              downloaded=?11, status=?12, error=?13, date_added=?14, date_started=?15, date_finished=?16, queue_id=?17, category_id=?18, \
-             threads=?19, speed_limit=?20, checksum=?21, resume=?22 WHERE id=?1",
+             threads=?19, speed_limit=?20, checksum=?21, resume=?22, mirrors=?23 WHERE id=?1",
             params![
                 item.id,
                 item.url,
@@ -219,6 +230,7 @@ impl Store {
                 item.speed_limit as i64,
                 item.checksum,
                 resume,
+                serde_json::to_string(&item.mirrors)?,
             ],
         )?;
         Ok(())

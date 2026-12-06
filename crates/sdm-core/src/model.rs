@@ -75,6 +75,8 @@ pub struct DownloadItem {
     pub category_id: Option<i64>,
     pub threads: Option<u32>,
     pub speed_limit: u64,
+    /// Other links that serve the same file.
+    pub mirrors: Vec<String>,
     pub checksum: Option<String>,
     pub resume: Option<ResumeState>,
 }
@@ -113,6 +115,7 @@ impl DownloadItem {
             category_id: None,
             threads: None,
             speed_limit: 0,
+            mirrors: Vec::new(),
             checksum: None,
             resume: None,
         }

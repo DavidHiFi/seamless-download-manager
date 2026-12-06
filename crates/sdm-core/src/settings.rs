@@ -115,6 +115,11 @@ pub struct Settings {
     pub replace_same_name: bool,
     /// A link that already finished and whose file is still there is not downloaded again.
     pub skip_already_downloaded: bool,
+    /// When a server says a link expired, hold the download open and wait this many
+    /// seconds for a fresh link (from the app, the command line or the browser).
+    pub wait_for_fresh_links: bool,
+    /// How long to wait for the fresh link, in seconds.
+    pub link_wait_secs: u64,
 }
 
 impl fmt::Debug for Settings {
@@ -176,6 +181,8 @@ impl Default for Settings {
             clear_finished_after_days: 30,
             replace_same_name: false,
             skip_already_downloaded: true,
+            wait_for_fresh_links: true,
+            link_wait_secs: 300,
         }
     }
 }
