@@ -232,6 +232,26 @@ export global AddBox {
     callback cancel();
 }
 
+export struct TorrentHit {
+    name: string,
+    size: string,
+    seeders: string,
+    site: string,
+    magnet: string,
+}
+
+// One search result row's download button and the list itself.
+export global TorrentBox {
+    in-out property <string> query;
+    // 0 every kind, 1 software, 2 audio, 3 video, 4 games, 5 the rest.
+    in-out property <int> category;
+    in property <[TorrentHit]> hits;
+    in property <bool> busy;
+    in property <string> note;
+    callback search();
+    callback download(int);
+}
+
 export global Confirm {
     in-out property <bool> open;
     in property <string> title;
@@ -347,6 +367,11 @@ component Sidebar inherits Rectangle {
             Rectangle { height: 10px; }
             Rectangle { height: 1px; background: Mocha.surface0; }
             Rectangle { height: 6px; }
+            NavItem {
+                entry: { key: "torrents", label: "Torrent search", icon: Glyph.magnet, count: "", busy: TorrentBox.busy };
+                current: Ui.page == "torrents";
+                clicked => { Ui.set-page("torrents"); }
+            }
             NavItem {
                 entry: { key: "queues", label: "Manage queues", icon: Glyph.clock, count: "" };
                 current: Ui.page == "queues";
@@ -1090,6 +1115,135 @@ component QueuesPage inherits Rectangle {
     }
 }
 
+component KindChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> current;
+    callback picked();
+    height: 28px;
+    border-radius: 14px;
+    border-width: 2px;
+    border-color: current ? Mocha.blue.with-alpha(0.6) : Mocha.edge;
+    background: ta.pressed ? Mocha.mauve.with-alpha(0.3) : current ? Mocha.blue.with-alpha(0.18) : ta.has-hover ? Mocha.surface0.with-alpha(0.6) : transparent;
+    animate background { duration: Mocha.fast; easing: ease-out; }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text { text: root.text; color: root.current ? Mocha.text : Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; }
+    }
+    HoverEdge { border-radius: root.border-radius; lit: ta.has-hover; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.picked(); } }
+}
+
+component TorrentRow inherits Rectangle {
+    in property <TorrentHit> hit;
+    in property <int> index;
+    height: 46px;
+    background: Mocha.card;
+    border-radius: Mocha.r-card;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.hit.name; color: Mocha.text; font-size: Mocha.fs-body; overflow: elide; }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Text { text: root.hit.site; color: Mocha.overlay0; font-size: Mocha.fs-small; vertical-alignment: center; }
+                Text { text: root.hit.size; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; }
+            }
+        }
+        Text { text: root.hit.seeders; color: Mocha.green; font-size: Mocha.fs-small; vertical-alignment: center; width: 64px; horizontal-alignment: right; }
+        Button { text: "Get"; icon: Glyph.download; compact: true; clicked => { TorrentBox.download(root.index); } }
+    }
+}
+
+component TorrentsPage inherits Rectangle {
+    background: Mocha.card;
+    border-radius: Mocha.r-card;
+    border-width: 2px;
+    border-color: Mocha.edge;
+    clip: true;
+
+    property <[string]> kinds: ["Every kind", "Software", "Audio", "Video", "Games", "Other"];
+
+    VerticalLayout {
+        padding: 2px;
+        HorizontalLayout {
+            padding: 10px;
+            padding-bottom: 6px;
+            spacing: 8px;
+            Field {
+                icon: Glyph.magnet;
+                placeholder: "Search public trackers";
+                text <=> TorrentBox.query;
+                horizontal-stretch: 1;
+                accepted(t) => { TorrentBox.search(); }
+            }
+            Button { text: "Search"; icon: Glyph.search; primary: true; enabled: !TorrentBox.busy && TorrentBox.query != ""; clicked => { TorrentBox.search(); } }
+        }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-bottom: 8px;
+            spacing: 6px;
+            alignment: start;
+            for kind[i] in root.kinds: KindChip {
+                text: kind;
+                current: TorrentBox.category == i;
+                picked => { TorrentBox.category = i; TorrentBox.search(); }
+            }
+        }
+        Rectangle { height: 1px; background: Mocha.surface0.with-alpha(0.8); }
+        Rectangle {
+            vertical-stretch: 1;
+            flick := Flickable {
+                x: 0;
+                width: parent.width - 12px;
+                height: parent.height;
+                content-height: TorrentBox.hits.length * 50px + 12px;
+                for hit[i] in TorrentBox.hits: TorrentRow {
+                    x: 6px;
+                    y: 6px + i * 50px;
+                    width: flick.width - 6px;
+                    hit: hit;
+                    index: i;
+                }
+            }
+            ScrollThumb {
+                x: parent.width - self.width - 2px;
+                y: 6px;
+                height: parent.height - 12px;
+                viewport-y <=> flick.content-y;
+                viewport-height: flick.content-height;
+                visible-height: flick.height;
+            }
+            if TorrentBox.hits.length == 0 && TorrentBox.note == "" && !TorrentBox.busy: VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                padding: 24px;
+                Text { text: Glyph.magnet; font-size: 30px; color: Mocha.surface2; horizontal-alignment: center; }
+                Text { text: "Search the open trackers"; font-size: 16px; color: Mocha.text; horizontal-alignment: center; }
+                Text { text: "Type what you are after, pick a kind, then press Search. Clicking Get adds it straight to your downloads."; font-size: Mocha.fs-body; color: Mocha.subtext0; horizontal-alignment: center; wrap: word-wrap; }
+            }
+            if TorrentBox.busy: VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                Text { text: "Asking the trackers…"; font-size: Mocha.fs-body; color: Mocha.subtext0; horizontal-alignment: center; }
+            }
+            if TorrentBox.note != "": VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                padding: 24px;
+                Text { text: TorrentBox.note; font-size: Mocha.fs-body; color: Mocha.subtext0; horizontal-alignment: center; wrap: word-wrap; }
+            }
+        }
+    }
+}
+
 component AboutPage inherits Rectangle {
     property <length> page-width: min(self.width - 24px, 620px);
     PageScroll {
@@ -1598,9 +1752,9 @@ export component AppWindow inherits Window {
                 spacing: 8px;
                 Dropdown {
                     horizontal-stretch: 1;
-                    options: ["Downloads", "Queues", "Settings", "About"];
-                    current: Ui.page == "queues" ? 1 : Ui.page == "settings" ? 2 : Ui.page == "about" ? 3 : 0;
-                    selected(i) => { Ui.set-page(i == 1 ? "queues" : i == 2 ? "settings" : i == 3 ? "about" : "list"); }
+                    options: ["Downloads", "Torrent search", "Queues", "Settings", "About"];
+                    current: Ui.page == "torrents" ? 1 : Ui.page == "queues" ? 2 : Ui.page == "settings" ? 3 : Ui.page == "about" ? 4 : 0;
+                    selected(i) => { Ui.set-page(i == 1 ? "torrents" : i == 2 ? "queues" : i == 3 ? "settings" : i == 4 ? "about" : "list"); }
                 }
             }
             if Ui.page == "list": Toolbar {
@@ -1620,6 +1774,7 @@ export component AppWindow inherits Window {
                     show-eta: root.width >= 980px;
                     show-added: root.width >= 1080px;
                 }
+                if Ui.page == "torrents": TorrentsPage { width: parent.width; height: parent.height; }
                 if Ui.page == "settings": SettingsPage { width: parent.width; height: parent.height; }
                 if Ui.page == "queues": QueuesPage { width: parent.width; height: parent.height; }
                 if Ui.page == "about": AboutPage { width: parent.width; height: parent.height; }

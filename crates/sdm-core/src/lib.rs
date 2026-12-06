@@ -10,5 +10,5 @@ pub mod util;
 mod dpapi;
 
 pub use manager::{AddRequest, DownloadView, Manager, ManagerEvent, ProbeInfo};
-pub use model::{Category, DownloadItem, PowerAction, Queue, Schedule, Status, Weekday};
+pub use model::{Category, DownloadItem, PowerAction, Queue, Schedule, SourceKind, Status, Weekday};
 pub use settings::{PerHostRule, Settings};

@@ -89,6 +89,7 @@ pub async fn search(query: &str, category: Option<TorrentCategory>, limit: usize
     anyhow::ensure!(!query.is_empty(), "type what to look for first");
     let http = client()?;
     let mut jobs = Vec::new();
+    jobs.push(("apibay", http.clone(), apibay_url(query, category)));
     for url in yts_urls(query) {
         jobs.push(("yts", http.clone(), url));
     }
@@ -102,6 +103,7 @@ pub async fn search(query: &str, category: Option<TorrentCategory>, limit: usize
         let category = category;
         handles.push(tokio::spawn(async move {
             match site {
+                "apibay" => apibay(&http, &url).await,
                 "yts" => yts(&http, &url).await,
                 "eztv" => eztv(&http, &url).await,
                 _ => nyaa(&http, &url).await,
@@ -122,6 +124,74 @@ pub async fn search(query: &str, category: Option<TorrentCategory>, limit: usize
     all.sort_by(|a, b| b.seeders.cmp(&a.seeders).then_with(|| b.size.cmp(&a.size)));
     all.truncate(limit.max(1));
     Ok(all)
+}
+
+// ---- APiBay (The Pirate Bay's open API, the general pool) ----
+
+fn apibay_url(query: &str, category: Option<TorrentCategory>) -> String {
+    let cat = match category {
+        Some(TorrentCategory::Software) => 300,
+        Some(TorrentCategory::Audio) => 100,
+        Some(TorrentCategory::Video) => 200,
+        Some(TorrentCategory::Games) => 400,
+        Some(TorrentCategory::Other) => 600,
+        None => 0,
+    };
+    format!("https://apibay.org/q.php?q={}&cat={}", urlencoding(query), cat)
+}
+
+#[derive(Deserialize)]
+struct ApibayHit {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    info_hash: String,
+    #[serde(default)]
+    seeders: String,
+    #[serde(default)]
+    leechers: String,
+    #[serde(default)]
+    size: String,
+    #[serde(default)]
+    category: String,
+}
+
+async fn apibay(http: &reqwest::Client, url: &str) -> Result<Vec<TorrentResult>, anyhow::Error> {
+    let text = http.get(url).send().await?.error_for_status()?.text().await?;
+    // The API says "No results" in plain text instead of an empty list.
+    if !text.trim_start().starts_with('[') {
+        return Ok(Vec::new());
+    }
+    let hits: Vec<ApibayHit> = serde_json::from_str(&text)?;
+    let mut out = Vec::new();
+    for h in hits {
+        if h.info_hash.is_empty() || h.name.is_empty() {
+            continue;
+        }
+        let tpb_cat: u32 = h.category.trim().parse().unwrap_or(0);
+        // The adult section stays out of a general search.
+        if (500..600).contains(&tpb_cat) {
+            continue;
+        }
+        let category = match tpb_cat / 100 {
+            1 => TorrentCategory::Audio,
+            2 => TorrentCategory::Video,
+            3 => TorrentCategory::Software,
+            4 => TorrentCategory::Games,
+            _ => TorrentCategory::Other,
+        };
+        let link = magnet(&h.info_hash, &h.name);
+        out.push(TorrentResult {
+            name: h.name,
+            magnet: link,
+            size: h.size.trim().parse().unwrap_or(0),
+            seeders: h.seeders.trim().parse().unwrap_or(0),
+            leechers: h.leechers.trim().parse().unwrap_or(0),
+            category,
+            site: "the pirate bay",
+        });
+    }
+    Ok(out)
 }
 
 // ---- YTS (movies, video) ----
@@ -356,5 +426,19 @@ mod tests {
         let m = magnet("abc", "a b");
         assert!(m.starts_with("magnet:?xt=urn:btih:abc&dn=a%20b&tr="));
         assert_eq!(m.matches("&tr=").count(), 4);
+    }
+
+    /// Run by hand: `cargo test -p sdm-core -- --ignored --nocapture live_search`.
+    /// Needs the internet; proves the indexers still answer in the shapes we parse.
+    #[tokio::test]
+    #[ignore]
+    async fn live_search() {
+        let results = search("ubuntu", None, 20).await.expect("search");
+        println!("{} results", results.len());
+        for r in results.iter().take(5) {
+            println!("{:>3} seeds  {:>10}  [{}] {}", r.seeders, r.size, r.site, r.name);
+        }
+        assert!(!results.is_empty(), "the indexers returned nothing");
+        assert!(results.iter().all(|r| r.magnet.starts_with("magnet:?xt=urn:btih:")));
     }
 }

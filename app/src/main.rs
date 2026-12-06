@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use sdm_core::settings::{SpeedLimitMode, UnitMode};
-use sdm_core::{AddRequest, Category, DownloadView, Manager, ManagerEvent, PowerAction, Queue, Status, Weekday};
+use sdm_core::{AddRequest, Category, DownloadView, Manager, ManagerEvent, PowerAction, Queue, SourceKind, Status, Weekday};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
@@ -112,6 +112,7 @@ fn main() -> Result<()> {
     listen(&manager, shared.clone(), app.as_weak());
     wire_list(&app, &view, &shared);
     wire_add(&app, &view, &shared);
+    wire_torrents(&app, &view, &shared);
     wire_prefs(&app, &view);
     wire_queues(&app, &view);
     extras::wire(&app, &view);
@@ -870,6 +871,72 @@ fn set_clipboard(text: &str) -> bool {
 fn looks_like_link(text: &str) -> bool {
     let t = text.trim();
     (t.starts_with("http://") || t.starts_with("https://")) && !t.contains(char::is_whitespace)
+}
+
+fn wire_torrents(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>) {
+    let box_ = app.global::<TorrentBox>();
+    let weak = app.as_weak();
+    // The search results behind the rows, so Get can hand the magnet over.
+    let hits: Arc<Mutex<Vec<sdm_core::torrent::TorrentResult>>> = Arc::new(Mutex::new(Vec::new()));
+    {
+        let (weak, hits, view) = (weak.clone(), hits.clone(), view.clone());
+        box_.on_search(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let t = app.global::<TorrentBox>();
+            let query = t.get_query().trim().to_string();
+            if query.is_empty() {
+                return;
+            }
+            let category = match t.get_category() {
+                1 => Some(sdm_core::torrent::TorrentCategory::Software),
+                2 => Some(sdm_core::torrent::TorrentCategory::Audio),
+                3 => Some(sdm_core::torrent::TorrentCategory::Video),
+                4 => Some(sdm_core::torrent::TorrentCategory::Games),
+                5 => Some(sdm_core::torrent::TorrentCategory::Other),
+                _ => None,
+            };
+            let decimal = is_decimal(view.borrow().manager.settings().size_unit);
+            t.set_busy(true);
+            t.set_note(SharedString::new());
+            let (weak, hits) = (weak.clone(), hits.clone());
+            tokio::spawn(async move {
+                let result = sdm_core::torrent::search(&query, category, 40).await;
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    let t = app.global::<TorrentBox>();
+                    t.set_busy(false);
+                    match result {
+                        Ok(list) => {
+                            let rows: Vec<TorrentHit> = list
+                                .iter()
+                                .map(|r| TorrentHit {
+                                    name: r.name.clone().into(),
+                                    size: if r.size > 0 { fmt::size(r.size, decimal).into() } else { "size unknown".into() },
+                                    seeders: format!("{} seeds", r.seeders).into(),
+                                    site: r.site.into(),
+                                    magnet: r.magnet.clone().into(),
+                                })
+                                .collect();
+                            let count = rows.len();
+                            *hits.lock().unwrap_or_else(|e| e.into_inner()) = list;
+                            t.set_hits(Rc::new(slint::VecModel::from(rows)).into());
+                            t.set_note(if count == 0 { "Nothing turned up for that search.".into() } else { SharedString::new() });
+                        }
+                        Err(e) => t.set_note(format!("The trackers would not answer: {e}").into()),
+                    }
+                });
+            });
+        });
+    }
+    {
+        let (weak, view, shared, hits) = (weak.clone(), view.clone(), shared.clone(), hits.clone());
+        box_.on_download(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let picked = hits.lock().unwrap_or_else(|e| e.into_inner()).get(index as usize).map(|r| (r.magnet.clone(), r.name.clone()));
+            let Some((magnet, name)) = picked else { return };
+            let req = AddRequest { url: magnet, kind: SourceKind::Torrent, suggested_name: Some(name), ..AddRequest::default() };
+            open_add(&app, &view, &shared, Some(req));
+        });
+    }
 }
 
 fn open_add(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>, req: Option<AddRequest>) {
