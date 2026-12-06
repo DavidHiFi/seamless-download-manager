@@ -1,8 +1,10 @@
 pub mod checksum;
+pub mod fetch;
 pub mod manager;
 pub mod model;
 pub mod settings;
 pub mod store;
+pub mod torrent;
 pub mod util;
 
 mod dpapi;

@@ -13,10 +13,8 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 use windows::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 
-use crate::model::{
-    Category, DownloadItem, MAIN_QUEUE_ID, PowerAction, Queue, ResumeState, SourceKind, Status, Weekday,
-    default_categories,
-};
+use crate::checksum;
+use crate::model::{Category, DownloadItem, MAIN_QUEUE_ID, PowerAction, Queue, ResumeState, SourceKind, Status, Weekday, default_categories};
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::util::{name_from_url, now_ms, sanitize_name};
@@ -53,6 +51,12 @@ pub struct AddRequest {
     /// Download it even when the same link already finished and its file is still there.
     #[serde(default)]
     pub again: bool,
+    /// Other links that serve the same file.
+    #[serde(default)]
+    pub mirrors: Vec<String>,
+    /// The digest the finished file must match; wrong bytes fail the download.
+    #[serde(default)]
+    pub checksum: Option<String>,
 }
 
 impl fmt::Debug for AddRequest {
@@ -247,6 +251,7 @@ fn recycle(path: &Path) -> bool {
 enum RunCmd {
     Pause,
     SetSpeedLimit(u64),
+    RefreshLink(String),
 }
 
 struct Running {
@@ -601,6 +606,20 @@ impl Manager {
     }
 
     pub async fn probe(&self, url: &str, headers: Vec<(String, String)>) -> Result<ProbeInfo> {
+        // A magnet has nothing to ask a server about; answer from the link itself.
+        if url.trim_start().starts_with("magnet:?") {
+            let name = sdm_engine::magnet_display_name(url).unwrap_or_else(|| "torrent download".into());
+            return Ok(ProbeInfo {
+                final_url: url.to_string(),
+                file_name: name,
+                total: None,
+                resumable: true,
+                content_type: None,
+                is_web_page: false,
+                needs_auth: false,
+                validator: Default::default(),
+            });
+        }
         let (engine, folder) = {
             let mut st = self.lock();
             (self.engine(&mut st)?, st.settings.default_folder())
@@ -695,6 +714,8 @@ impl Manager {
             item.user_agent = req.user_agent.as_deref().and_then(text).or_else(|| text(&rule.user_agent));
             item.threads = req.threads.filter(|t| *t > 0).or((rule.threads > 0).then_some(rule.threads));
             item.speed_limit = if req.speed_limit > 0 { req.speed_limit } else { rule.speed_limit };
+            item.mirrors = req.mirrors.iter().filter(|m| !m.trim().is_empty()).cloned().collect();
+            item.checksum = req.checksum.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
             let id = self.store.insert_download(&item)?;
             item.id = id;
             st.items.insert(id, item);
@@ -807,6 +828,22 @@ impl Manager {
         let mut st = self.lock();
         self.pause_locked(&mut st, id);
         self.pump(&mut st);
+    }
+
+    /// Hands a running download a fresh link after its old one expired.
+    /// Returns false when the download is not running or not waiting.
+    pub fn refresh_link(self: &Arc<Self>, id: i64, url: &str) -> bool {
+        let url = url.trim().to_string();
+        if url.is_empty() {
+            return false;
+        }
+        let st = self.lock();
+        if !st.items.get(&id).is_some_and(|i| i.status == Status::Retrying) {
+            return false;
+        }
+        st.running
+            .get(&id)
+            .is_some_and(|run| run.cmd.send(RunCmd::RefreshLink(url)).is_ok())
     }
 
     fn pause_locked(&self, st: &mut State, id: i64) {
@@ -1102,6 +1139,16 @@ impl Manager {
                 self.emit(ManagerEvent::Changed(id));
                 None
             }
+            Event::LinkExpired { state } => {
+                let item = st.items.get_mut(&id)?;
+                item.status = Status::Retrying;
+                item.error = Some("the link expired; waiting for a fresh one".into());
+                apply_state(item, state);
+                let item = item.clone();
+                self.persist(&item);
+                self.emit(ManagerEvent::Changed(id));
+                None
+            }
             Event::Paused(state) => {
                 if let Some(reason) = st.no_space.remove(&id) {
                     st.manual.remove(&id);
@@ -1136,6 +1183,22 @@ impl Manager {
                 Some(None)
             }
             Event::Completed(done) => {
+                // A promised digest that does not match means wrong bytes: keep nothing.
+                if let Some(expected) = st.items.get(&id).and_then(|i| i.checksum.clone())
+                    && let Err(e) = checksum::verify_file(&done.path, &expected)
+                {
+                    let _ = std::fs::remove_file(&done.path);
+                    self.finish_locked(st, id, |item| {
+                        item.status = Status::Failed;
+                        item.error = Some(e.to_string());
+                        item.resume = None;
+                        item.size = Some(done.size);
+                        item.downloaded = 0;
+                        item.date_finished = Some(now_ms());
+                    });
+                    self.emit(ManagerEvent::Done { id, ok: false });
+                    return Some(None);
+                }
                 let mut queues_changed = Vec::new();
                 for queue in st.queues.iter_mut().filter(|q| q.items.contains(&id)) {
                     queue.items.retain(|i| *i != id);
@@ -1392,6 +1455,8 @@ fn job_spec(item: &DownloadItem, s: &Settings) -> JobSpec {
         _ => None,
     };
     spec.threads = item.threads.unwrap_or(s.thread_count).max(1);
+    spec.mirrors = item.mirrors.clone();
+    spec.link_wait_secs = s.wait_for_fresh_links.then(|| s.link_wait_secs).unwrap_or(0);
     spec.min_part_size = s.min_part_size;
     spec.dynamic_parts = s.dynamic_part_creation;
     spec.max_retries = s.max_retry_count;
@@ -1436,6 +1501,7 @@ async fn run_job(
                 match command {
                     Some(RunCmd::Pause) => handle.pause(),
                     Some(RunCmd::SetSpeedLimit(rate)) => handle.set_speed_limit(rate),
+                    Some(RunCmd::RefreshLink(url)) => handle.refresh_link(url),
                     None => commands_open = false,
                 }
             }

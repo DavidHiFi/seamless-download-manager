@@ -11,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use sdm_core::manager::{AddRequest, Manager, ManagerEvent};
+use sdm_core::torrent::{TorrentCategory, TorrentResult};
 use sdm_engine::SourceKind;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -113,18 +114,34 @@ fn parse_headers(v: Option<&Value>) -> Vec<(String, String)> {
 fn kind_of(v: &Value) -> SourceKind {
     match v.get("type").and_then(Value::as_str).map(str::to_ascii_lowercase).as_deref() {
         Some("hls") => SourceKind::Hls,
-        _ => SourceKind::Http,
+        Some("torrent") => SourceKind::Torrent,
+        _ => {
+            // A magnet link is a torrent even when nobody said so.
+            if str_field(v, "link").or_else(|| str_field(v, "url")).is_some_and(|u| u.trim_start().starts_with("magnet:?")) {
+                SourceKind::Torrent
+            } else {
+                SourceKind::Http
+            }
+        }
     }
 }
 
 fn request_from_source(source: &Value) -> Result<AddRequest, ApiError> {
     let url = str_field(source, "link").or_else(|| str_field(source, "url")).ok_or_else(|| ApiError::bad("an item needs a link"))?;
+    let mirrors = source
+        .get("mirrors")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    let checksum = str_field(source, "checksum");
     Ok(AddRequest {
         url,
         kind: kind_of(source),
         headers: parse_headers(source.get("headers")),
         referrer: str_field(source, "downloadPage"),
         suggested_name: str_field(source, "suggestedName"),
+        mirrors,
+        checksum,
         ..Default::default()
     })
 }
@@ -247,6 +264,67 @@ async fn speed_limit(State(state): State<AppState>, Path(id): Path<i64>, Json(bo
 }
 
 #[derive(Deserialize)]
+struct RefreshLinkBody {
+    /// A fresh link for the same file.
+    link: String,
+}
+
+async fn refresh_link(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<RefreshLinkBody>) -> ApiResult {
+    existing(&state, id)?;
+    if !state.manager.refresh_link(id, &body.link) {
+        return Err(ApiError::bad("that download is not waiting for a fresh link"));
+    }
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct TorrentSearchBody {
+    /// What to look for.
+    query: String,
+    /// Keep results to one kind; leave out for everything.
+    category: Option<TorrentCategory>,
+    /// How many results to show, at most.
+    limit: Option<usize>,
+}
+
+fn torrent_json(r: &TorrentResult) -> Value {
+    json!({
+        "name": r.name,
+        "magnet": r.magnet,
+        "size": r.size,
+        "seeders": r.seeders,
+        "leechers": r.leechers,
+        "category": r.category,
+        "site": r.site,
+    })
+}
+
+async fn torrent_search(Json(body): Json<TorrentSearchBody>) -> ApiResult {
+    // Keep long lookups off the request task's stack; the manager's runtime serves them.
+    let limit = body.limit.unwrap_or(30).min(100);
+    let results = sdm_core::torrent::search(&body.query, body.category, limit).await?;
+    Ok(Json(json!({
+        "ok": true,
+        "results": results.iter().map(torrent_json).collect::<Vec<_>>(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct FetchDiscoverBody {
+    /// A Hugging Face or GitHub release link.
+    url: String,
+}
+
+async fn fetch_discover(Json(body): Json<FetchDiscoverBody>) -> ApiResult {
+    let (source, files) = sdm_core::fetch::discover(&body.url).await?;
+    Ok(Json(json!({
+        "ok": true,
+        "source": source,
+        "files": files,
+    })))
+}
+
+#[derive(Deserialize)]
 struct RemoveQuery {
     file: Option<String>,
 }
@@ -294,6 +372,9 @@ fn router(manager: Arc<Manager>) -> Router {
         .route("/v1/downloads/{id}/pause", post(pause))
         .route("/v1/downloads/{id}/resume", post(resume))
         .route("/v1/downloads/{id}/speed-limit", post(speed_limit))
+        .route("/v1/downloads/{id}/refresh-link", post(refresh_link))
+        .route("/v1/torrents/search", post(torrent_search))
+        .route("/v1/fetch/discover", post(fetch_discover))
         .route("/v1/downloads/{id}", axum::routing::delete(remove))
         .route("/v1/handoff", post(handoff))
         .route("/v1/show", post(show))

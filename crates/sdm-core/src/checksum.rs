@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use windows::Win32::Security::Cryptography::{
     BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_MD5_ALGORITHM, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS, BCRYPT_SHA1_ALGORITHM,
     BCRYPT_SHA256_ALGORITHM, BCRYPT_SHA512_ALGORITHM, BCryptCloseAlgorithmProvider, BCryptCreateHash, BCryptDestroyHash,
@@ -128,6 +128,19 @@ pub fn normalize(expected: &str) -> String {
         .find_map(|l| lower.strip_prefix(l).map(|rest| rest.trim_start_matches([':', '=', ' '])))
         .unwrap_or(&lower);
     text.chars().filter(|c| c.is_ascii_hexdigit()).collect()
+}
+
+/// Hashes the file and compares it with a pasted or service-provided digest.
+/// The error says what went wrong in plain words.
+pub fn verify_file(path: &Path, expected: &str) -> Result<()> {
+    let hex = normalize(expected);
+    let kind = HashKind::from_hex_len(hex.len()).context("the checksum is not a length we recognise (md5, sha-1, sha-256 or sha-512)")?;
+    let actual = hash_file(kind, path)?;
+    if actual == hex {
+        Ok(())
+    } else {
+        Err(anyhow!("the file is not the {} it should be", kind.label()))
+    }
 }
 
 #[cfg(test)]
