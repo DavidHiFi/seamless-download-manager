@@ -493,4 +493,39 @@ mod tests {
         assert_eq!(queues[0].name, "Main");
         assert_eq!(queues[0].power_action, PowerAction::None);
     }
+
+    #[test]
+    fn version_three_database_gains_video_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sdm.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE downloads (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, kind TEXT NOT NULL, referrer TEXT,
+                    user_agent TEXT, secrets BLOB, folder TEXT NOT NULL, name TEXT NOT NULL, name_locked INTEGER NOT NULL DEFAULT 0,
+                    size INTEGER, downloaded INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, error TEXT, date_added INTEGER NOT NULL,
+                    date_started INTEGER, date_finished INTEGER, queue_id INTEGER, category_id INTEGER, threads INTEGER,
+                    speed_limit INTEGER NOT NULL DEFAULT 0, checksum TEXT, resume TEXT, mirrors TEXT NOT NULL DEFAULT '[]');
+                 CREATE TABLE queues (id INTEGER PRIMARY KEY, name TEXT NOT NULL, max_concurrent INTEGER NOT NULL, items TEXT NOT NULL,
+                    schedule TEXT NOT NULL, stop_on_empty INTEGER NOT NULL, power_action TEXT NOT NULL DEFAULT 'none');
+                 CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL, icon TEXT NOT NULL, folder TEXT NOT NULL,
+                    use_folder INTEGER NOT NULL, extensions TEXT NOT NULL, url_patterns TEXT NOT NULL);
+                 INSERT INTO queues VALUES (0, 'Main', 2, '[]', '{}', 0, 'none');
+                 PRAGMA user_version = 3;",
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.load_downloads().unwrap().len(), 0);
+        // The new columns take a video item and give it back.
+        let mut item = sample();
+        item.kind = sdm_engine::SourceKind::Video;
+        item.video_format = Some("b".into());
+        item.audio_only = true;
+        let id = store.insert_download(&item).unwrap();
+        let loaded = store.get_download(id).unwrap().unwrap();
+        assert_eq!(loaded.kind, sdm_engine::SourceKind::Video);
+        assert_eq!(loaded.video_format.as_deref(), Some("b"));
+        assert!(loaded.audio_only);
+    }
 }
