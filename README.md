@@ -53,6 +53,19 @@ The same engine runs inside [Windhawk](https://windhawk.net) as the **Seamless D
 - **Sign-ins:** a name and password per download for sites that ask.
 - **File check:** compare a finished file's MD5, SHA-1, SHA-256 or SHA-512 with the site's value.
 
+### Video, torrents and model pages
+
+- **Video pages:** YouTube, Dailymotion and hundreds of other sites through a managed yt-dlp, with quality picks (up to best) and sound-only saves. The helpers install themselves the first time.
+- **Torrents:** search across public trackers in the app, then download a pick with its magnet. Seeding and per-torrent limits stay in your hands.
+- **Model and release pages:** a Hugging Face model or a GitHub release lists its files with sizes and checksums, so you pick what lands and prove it after.
+- **Folder listings:** a plain web folder ("Index of") lists its files and folders to pick from.
+
+### Agents and scripts
+
+- **Command line:** add, list, pause, resume and remove downloads from a script, with headers, sign-ins, speed caps, thread counts and quality picks.
+- **aria2-compatible RPC:** the same `/rpc` JSON-RPC calls aria2 speaks, so existing tools can drive the app.
+- **MCP server:** `sdm-mcp` speaks the Model Context Protocol so coding agents can add and watch downloads.
+
 ### After a download
 
 - **Unpacks archives:** zip, 7z, rar and tar files unpack into their own folder, and the archive can go to the Recycle Bin.
@@ -71,7 +84,7 @@ The same engine runs inside [Windhawk](https://windhawk.net) as the **Seamless D
 
 - **Catppuccin Mocha** look with frosted glass, in a window that stays usable down to phone width.
 - **Tray icon**, start with Windows, and sounds when a download finishes or fails.
-- **Command line:** add, list, pause, resume and remove downloads from a script.
+- **Settings extras:** check the internet from the settings page, and see which video helpers are installed.
 
 ### In the Windhawk mod
 
@@ -175,10 +188,13 @@ Thank you for every star.
 | Who | What |
 |---|---|
 | **amir1376** ([AB Download Manager](https://github.com/amir1376/ab-download-manager)) | The app whose ideas this is built on: its features and the layout of its window. No code is copied. |
+| **anefzaoui** ([Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager)) | Ideas for the torrent search and the video side. No code is copied. |
 | **Catppuccin** ([palette](https://github.com/catppuccin/catppuccin)) | The Mocha colours. |
 | **The Fira Code Project Authors** ([Fira Code](https://github.com/tonsky/FiraCode)) and **Nerd Fonts** ([nerd-fonts](https://github.com/ryanoasis/nerd-fonts)) | The font and icons, bundled under the SIL Open Font License (`app/assets/fonts/OFL.txt`). |
 
-Built on [Rust](https://www.rust-lang.org), with [Slint](https://slint.dev), [Tokio](https://tokio.rs), [reqwest](https://github.com/seanmonstar/reqwest), [axum](https://github.com/tokio-rs/axum), [rusqlite](https://github.com/rusqlite/rusqlite), [windows-rs](https://github.com/microsoft/windows-rs) and [tray-icon](https://github.com/tauri-apps/tray-icon).
+Built on [Rust](https://www.rust-lang.org), with [Slint](https://slint.dev), [Tokio](https://tokio.rs), [reqwest](https://github.com/seanmonstar/reqwest), [axum](https://github.com/tokio-rs/axum), [rusqlite](https://github.com/rusqlite/rusqlite), [windows-rs](https://github.com/microsoft/windows-rs), [tray-icon](https://github.com/tauri-apps/tray-icon) and [librqbit](https://github.com/Igonato/librqbit) (Apache-2.0, the torrent engine).
+
+The video helpers that ship with the app: [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) and [FFmpeg](https://ffmpeg.org) (LGPL/GPL per build), packed for the release they are fetched from.
 
 > Missing or wrong credit? [Open an issue](https://github.com/DavidHiFi/seamless-download-manager/issues/new) and I'll fix it.
 
