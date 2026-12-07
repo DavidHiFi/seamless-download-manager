@@ -44,21 +44,29 @@ Copy-Item (Join-Path $root 'background.firefox.html') (Join-Path $dist 'firefox\
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$xpi = Join-Path $dist 'seamless-download-manager.xpi'
-$fs = [System.IO.File]::Open($xpi, 'Create')
-try {
-    $zip = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create)
-    $base = (Resolve-Path (Join-Path $dist 'firefox')).Path
-    Get-ChildItem $base -Recurse -File | ForEach-Object {
-        $entryName = $_.FullName.Substring($base.Length + 1).Replace('\', '/')
-        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal)
+
+function Compress-ExtensionFolder([string]$Folder, [string]$Destination) {
+    $fs = [System.IO.File]::Open($Destination, 'Create')
+    try {
+        $zip = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create)
+        $base = (Resolve-Path $Folder).Path
+        Get-ChildItem $base -Recurse -File | ForEach-Object {
+            $entryName = $_.FullName.Substring($base.Length + 1).Replace('\', '/')
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal)
+        }
+        $zip.Dispose()
+    } finally {
+        $fs.Dispose()
     }
-    $zip.Dispose()
-} finally {
-    $fs.Dispose()
 }
 
+$xpi = Join-Path $dist 'seamless-download-manager.xpi'
+Compress-ExtensionFolder (Join-Path $dist 'firefox') $xpi
+$chromiumZip = Join-Path $dist 'seamless-download-manager-chromium.zip'
+Compress-ExtensionFolder (Join-Path $dist 'chromium') $chromiumZip
+
 Write-Host "Chromium folder : $(Join-Path $dist 'chromium')"
+Write-Host "Chromium package: $chromiumZip"
 Write-Host "Chromium id     : $id"
 Write-Host "Firefox folder  : $(Join-Path $dist 'firefox')"
 Write-Host "Firefox package : $xpi"
