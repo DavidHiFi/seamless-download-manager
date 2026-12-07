@@ -5879,6 +5879,7 @@ dependencies = [
  "librqbit",
  "percent-encoding",
  "reqwest 0.12.28",
+ "sdm-core",
  "serde",
  "serde_json",
  "sha2",

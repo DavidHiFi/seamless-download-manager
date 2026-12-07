@@ -23,3 +23,5 @@ axum.workspace = true
 sha2 = "0.10"
 tempfile = "3"
 bytes = "1"
+# Dev-only cycle, for the live helpers test.
+sdm-core = { path = "../sdm-core" }
