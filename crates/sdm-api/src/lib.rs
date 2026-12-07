@@ -205,6 +205,8 @@ async fn start_headless(State(state): State<AppState>, body: Bytes) -> ApiResult
     if let Some(user) = str_field(&value, "username") {
         req.basic_auth = Some((user, value.get("password").and_then(Value::as_str).unwrap_or("").to_string()));
     }
+    req.speed_limit = value.get("speedLimit").and_then(Value::as_u64).unwrap_or(0);
+    req.threads = value.get("threads").and_then(Value::as_u64).map(|n| n as u32);
     let id = state.manager.add(req)?;
     Ok(Json(json!({"ok": true, "id": id})))
 }
@@ -365,6 +367,188 @@ async fn not_found() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "no such route".into())
 }
 
+// ---------- aria2-style RPC ----------
+// JSON-RPC 2.0 at /rpc so agent tools written for aria2 can drive this manager.
+// The secret rides as the first parameter, `token:<api key>`.
+
+fn rpc_error(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+fn aria2_status(v: &sdm_core::manager::DownloadView) -> &'static str {
+    match v.status.as_str() {
+        "downloading" | "retrying" => "active",
+        "paused" => "paused",
+        "queued" | "added" => "waiting",
+        "completed" => "complete",
+        "failed" => "error",
+        _ => "removed",
+    }
+}
+
+fn aria2_file(v: &sdm_core::manager::DownloadView) -> Value {
+    json!({
+        "path": format!("{}\\{}", v.folder, v.name),
+        "length": v.size.unwrap_or(0),
+        "completedLength": v.downloaded,
+        "selected": true,
+    })
+}
+
+fn aria2_status_json(v: &sdm_core::manager::DownloadView) -> Value {
+    json!({
+        "gid": v.id.to_string(),
+        "status": aria2_status(v),
+        "totalLength": v.size.unwrap_or(0),
+        "completedLength": v.downloaded,
+        "downloadSpeed": v.speed,
+        "uploadSpeed": 0,
+        "connections": v.connections,
+        "numPieces": 0,
+        "pieceLength": 0,
+        "errorMessage": v.error,
+        "files": [aria2_file(v)],
+    })
+}
+
+async fn rpc(State(state): State<AppState>, body: Bytes) -> Response {
+    let value = match parse_body(&body) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(e.1)).into_response(),
+    };
+    let id = value.get("id").cloned().unwrap_or(Value::Null);
+    let method = value.get("method").and_then(Value::as_str).unwrap_or_default().to_string();
+    let params = value.get("params").and_then(Value::as_array).cloned().unwrap_or_default();
+    // aria2 puts the secret first: token:<key>. The key lives in the manager's settings.
+    let secret_ok = match params.first().and_then(Value::as_str).and_then(|s| s.strip_prefix("token:")) {
+        Some(given) => given == state.manager.settings().api_key,
+        None => state.manager.settings().api_key.is_empty(),
+    };
+    if !secret_ok {
+        let body = rpc_error(id, 1, "Unauthorized");
+        return (StatusCode::UNAUTHORIZED, Json(body)).into_response();
+    }
+    let rest = if params.is_empty() { &params[..] } else { &params[1..] };
+    let mut rest = rest.to_vec();
+    // The last array parameter can be an options object; methods below pull from it.
+    let options = rest.last().and_then(Value::as_object).cloned();
+    if options.is_some() {
+        rest.pop();
+    }
+    let result: Result<Value, (i64, String)> = match method.as_str() {
+        "aria2.getVersion" => Ok(json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "enabledFeatures": ["BitTorrent", "Video", "Mirrors", "HLS"],
+        })),
+        "aria2.addUri" => {
+            let uris: Vec<&str> = rest.iter().filter_map(Value::as_array).flatten().filter_map(Value::as_str).collect();
+            let Some(url) = uris.first().copied() else {
+                return Json(rpc_error(id, 1, "addUri needs a link")).into_response();
+            };
+            let kind = if url.trim_start().starts_with("magnet:?") { SourceKind::Torrent } else { SourceKind::Http };
+            let mut headers = Vec::new();
+            let mut req = sdm_core::manager::AddRequest {
+                url: url.to_string(),
+                kind,
+                start: true,
+                ..Default::default()
+            };
+            if let Some(opts) = &options {
+                if let Some(dir) = opts.get("dir").and_then(Value::as_str) {
+                    req.folder = Some(dir.to_string());
+                }
+                if let Some(out) = opts.get("out").and_then(Value::as_str) {
+                    req.name = Some(out.to_string());
+                }
+                if let Some(lines) = opts.get("header").and_then(Value::as_array) {
+                    for line in lines.iter().filter_map(Value::as_str) {
+                        if let Some((k, v)) = line.split_once(':') {
+                            headers.push((k.trim().to_string(), v.trim().to_string()));
+                        }
+                    }
+                }
+                if let Some(referer) = opts.get("referer").and_then(Value::as_str) {
+                    req.referrer = Some(referer.to_string());
+                }
+                if let Some(ua) = opts.get("user-agent").and_then(Value::as_str) {
+                    req.user_agent = Some(ua.to_string());
+                }
+                if let Some(n) = opts.get("max-connection-per-server").and_then(Value::as_u64) {
+                    req.threads = Some(n as u32);
+                }
+                if let Some(n) = opts.get("max-overall-download-limit").and_then(Value::as_str).and_then(|s| s.parse::<u64>().ok()) {
+                    req.speed_limit = n;
+                }
+            }
+            req.headers = headers;
+            match state.manager.add(req) {
+                Ok(id) => Ok(json!(id.to_string())),
+                Err(e) => Err((1, e.to_string())),
+            }
+        }
+        "aria2.tellStatus" | "aria2.tellActive" | "aria2.tellWaiting" | "aria2.tellStopped" => {
+            let views = state.manager.list();
+            if method == "aria2.tellStatus" {
+                let Some(gid) = rest.first().and_then(Value::as_str).and_then(|s| s.parse::<i64>().ok()) else {
+                    return Json(rpc_error(id, 1, "tellStatus needs a gid")).into_response();
+                };
+                match views.iter().find(|v| v.id == gid) {
+                    Some(v) => Ok(aria2_status_json(v)),
+                    None => Err((1, "no such download".to_string())),
+                }
+            } else {
+                let wanted: Vec<Value> = views
+                    .iter()
+                    .filter(|v| match method.as_str() {
+                        "aria2.tellActive" => matches!(aria2_status(v), "active"),
+                        "aria2.tellWaiting" => matches!(aria2_status(v), "waiting"),
+                        _ => matches!(aria2_status(v), "complete" | "error" | "removed" | "paused"),
+                    })
+                    .map(aria2_status_json)
+                    .collect();
+                Ok(Value::Array(wanted))
+            }
+        }
+        "aria2.pause" | "aria2.unpause" | "aria2.remove" => {
+            let Some(gid) = rest.first().and_then(Value::as_str).and_then(|s| s.parse::<i64>().ok()) else {
+                return Json(rpc_error(id, 1, "that needs a gid")).into_response();
+            };
+            // pause and resume are fire and forget; remove reports.
+            if method != "aria2.remove" {
+                if method == "aria2.pause" {
+                    state.manager.pause(gid);
+                } else {
+                    state.manager.resume(gid);
+                }
+                Ok(json!(gid.to_string()))
+            } else {
+                match state.manager.remove(gid, false) {
+                    Ok(()) => Ok(json!(gid.to_string())),
+                    Err(e) => Err((1, e.to_string())),
+                }
+            }
+        }
+        "aria2.pauseAll" | "aria2.unpauseAll" => {
+            for v in state.manager.list() {
+                if method == "aria2.pauseAll" {
+                    if aria2_status(&v) == "active" {
+                        let _ = state.manager.pause(v.id);
+                    }
+                } else if aria2_status(&v) == "paused" {
+                    let _ = state.manager.resume(v.id);
+                }
+            }
+            Ok(json!("ok"))
+        }
+        _ => Err((32601, format!("Method not found: {method}"))),
+    };
+    let body = match result {
+        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Err((code, message)) => rpc_error(id, code, &message),
+    };
+    Json(body).into_response()
+}
+
 fn router(manager: Arc<Manager>) -> Router {
     let state = AppState { manager };
     let protected = Router::new()
@@ -384,7 +568,7 @@ fn router(manager: Arc<Manager>) -> Router {
         .route("/v1/categories", get(categories))
         .route("/v1/exit", post(exit))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_key));
-    Router::new().route("/ping", post(ping)).merge(protected).fallback(not_found).with_state(state)
+    Router::new().route("/ping", post(ping)).route("/rpc", post(rpc)).merge(protected).fallback(not_found).with_state(state)
 }
 
 struct Server {
@@ -640,5 +824,37 @@ mod tests {
         assert!(constant_time_eq(b"abc", b"abc"));
         assert!(!constant_time_eq(b"abc", b"abd"));
         assert!(!constant_time_eq(b"abc", b"abcd"));
+    }
+
+    async fn rpc_call(port: u16, method: &str, params: Value) -> (u16, Value) {
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
+        call(port, "POST", "/rpc", None, Some(&body)).await
+    }
+
+    #[tokio::test]
+    async fn rpc_answers_aria2_methods() {
+        let (_d, _m, handle, key) = start().await;
+        let port = handle.port();
+        let token = json!(format!("token:{key}"));
+        // The wrong secret is refused.
+        let (status, body) = rpc_call(port, "aria2.getVersion", json!(["token:wrong"])).await;
+        assert_eq!(status, 401);
+        assert_eq!(body["error"]["code"], 1);
+        // getVersion answers with the app version.
+        let (_, body) = rpc_call(port, "aria2.getVersion", json!([token])).await;
+        assert_eq!(body["result"]["version"], env!("CARGO_PKG_VERSION"));
+        // addUri takes a link and options, and answers a gid.
+        let (_, body) = rpc_call(port, "aria2.addUri", json!([token, ["http://example.com/a.zip"], {"out": "a.zip", "dir": "D:\\Tmp"}])).await;
+        let gid = body["result"].as_str().unwrap().to_string();
+        // tellStatus knows the new download.
+        let (_, body) = rpc_call(port, "aria2.tellStatus", json!([token, gid])).await;
+        assert_eq!(body["result"]["gid"], gid.as_str());
+        assert_eq!(body["result"]["files"][0]["path"], r"D:\Tmp\a.zip");
+        // pause and unpause round trip without error.
+        let (_, body) = rpc_call(port, "aria2.pause", json!([token, gid])).await;
+        assert_eq!(body["result"], gid.as_str());
+        let (_, body) = rpc_call(port, "aria2.unpause", json!([token, gid])).await;
+        assert_eq!(body["result"], gid.as_str());
+        handle.stop().await;
     }
 }

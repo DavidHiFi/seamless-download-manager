@@ -11,7 +11,12 @@ Seamless Download Manager
 
   download add --link <url> [--folder <dir>] [--name <file>] [--start]
                [--queue <name or id>] [--category <name or id>] [--header \"Name: value\"]...
+               [--type http|video|torrent|hls] [--quality best|1080|720|480|audio]
+               [--mirror <url>]... [--referrer <url>] [--user-agent <text>]
+               [--speed <KB/s, 0 for none>] [--threads <count>] [--checksum <hash>]
+               [--user <name> --pass <word>]
   list                 every download with its id
+  show <id>            one download in full
   pause <id>           pause a download
   resume <id>          resume a download
   remove <id> [--delete-file]
@@ -189,15 +194,26 @@ async fn dispatch(args: &[String], dir: &Path) -> Result<String, String> {
             if rest.first().map(String::as_str) != Some("add") {
                 return Err(format!("Try: download add --link <url>\n\n{HELP}"));
             }
-            let o = Opts::parse(&rest[1..], &["link", "folder", "name", "queue", "category", "header"])?;
+            let o = Opts::parse(
+                &rest[1..],
+                &["link", "folder", "name", "queue", "category", "header", "type", "quality", "mirror", "referrer", "user-agent", "speed", "threads", "checksum", "user", "pass"],
+            )?;
             let url = o.get("link").or(o.rest.first().map(String::as_str)).ok_or("download add needs --link <url>.")?;
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
-                return Err("The link must start with http:// or https://.".into());
+            if url.trim_start().starts_with("magnet:?") {
+                // Magnet links ride as torrents; everything else needs a scheme.
+            } else if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err("The link must start with http:// or https:// (or be a magnet: link).".into());
             }
             let mut headers = serde_json::Map::new();
             for h in o.all("header") {
                 let (k, v) = h.split_once(':').ok_or_else(|| format!("A header looks like \"Name: value\", not {h}."))?;
                 headers.insert(k.trim().to_string(), Value::String(v.trim().to_string()));
+            }
+            if let Some(ua) = o.get("user-agent") {
+                headers.insert("User-Agent".into(), Value::String(ua.to_string()));
+            }
+            if let Some(referrer) = o.get("referrer") {
+                headers.insert("Referer".into(), Value::String(referrer.to_string()));
             }
             let link = Link::new(dir)?;
             link.ensure_running().await?;
@@ -209,9 +225,56 @@ async fn dispatch(args: &[String], dir: &Path) -> Result<String, String> {
                 Some(c) => Some(pick(&link, "/v1/categories", c, "file type").await?),
                 None => None,
             };
+            let quality = match o.get("quality").map(str::to_ascii_lowercase).as_deref() {
+                None => None,
+                Some("best") => Some("videoFormat".into()),
+                Some("audio") => Some("audioOnly".into()),
+                Some(q) if q.ends_with('p') || q.parse::<u32>().is_ok() => Some(format!("height={q}")),
+                Some(q) => return Err(format!("--quality is best, 1080, 720, 480 or audio, not {q}.")),
+            };
+            let kind = match o.get("type").map(str::to_ascii_lowercase).as_deref() {
+                None => None,
+                Some("http") => Some("http"),
+                Some("video") => Some("video"),
+                Some("torrent") => Some("torrent"),
+                Some("hls") => Some("hls"),
+                Some(t) => return Err(format!("--type is http, video, torrent or hls, not {t}.")),
+            };
+            let speed = match o.get("speed") {
+                Some(s) => {
+                    let n: u64 = s.parse().map_err(|_| "--speed takes kilobytes per second, like --speed 512".to_string())?;
+                    if n == 0 {
+                        None
+                    } else {
+                        Some(n * 1024)
+                    }
+                }
+                None => None,
+            };
+            let mut source = json!({
+                "link": url,
+                "headers": headers,
+            });
+            if let Some(kind) = kind {
+                source["type"] = Value::String(kind.into());
+            }
+            if let Some(q) = quality {
+                if q == "audioOnly" {
+                    source["audioOnly"] = Value::Bool(true);
+                } else {
+                    source["videoFormat"] = Value::String(q);
+                }
+            }
+            let mirrors: Vec<Value> = o.all("mirror").map(Value::from).collect();
+            if !mirrors.is_empty() {
+                source["mirrors"] = Value::Array(mirrors);
+            }
+            if let Some(sum) = o.get("checksum") {
+                source["checksum"] = Value::String(sum.to_string());
+            }
             let start = o.flag("start");
-            let body = json!({
-                "downloadSource": { "link": url, "headers": headers },
+            let mut body = json!({
+                "downloadSource": source,
                 "folder": o.get("folder"),
                 "name": o.get("name"),
                 "queueId": queue,
@@ -219,6 +282,16 @@ async fn dispatch(args: &[String], dir: &Path) -> Result<String, String> {
                 "startDownload": start && queue.is_none(),
                 "startQueue": start && queue.is_some(),
             });
+            if let (Some(user), Some(pass)) = (o.get("user"), o.get("pass")) {
+                body["username"] = Value::String(user.to_string());
+                body["password"] = Value::String(pass.to_string());
+            }
+            if let Some(kbps) = speed {
+                body["speedLimit"] = Value::from(kbps);
+            }
+            if let Some(threads) = o.get("threads").and_then(|t| t.parse::<u32>().ok()) {
+                body["threads"] = Value::from(threads);
+            }
             let answer = link.call(reqwest::Method::POST, "/start-headless-download", Some(body)).await?;
             let id = answer.get("id").and_then(Value::as_i64).unwrap_or_default();
             Ok(format!("Added download {id}{}", if start { " and started it." } else { "." }))
@@ -258,9 +331,33 @@ async fn dispatch(args: &[String], dir: &Path) -> Result<String, String> {
         }
         "show" => {
             let link = Link::new(dir)?;
-            link.ensure_running().await?;
-            link.call(reqwest::Method::POST, "/v1/show", None).await?;
-            Ok(String::new())
+            if rest.first().and_then(|s| s.parse::<i64>().ok()).is_some() {
+                if !link.up().await {
+                    return Err("The app is not running.".into());
+                }
+                let id = rest.first().unwrap().parse::<i64>().unwrap();
+                let v = link.call(reqwest::Method::GET, &format!("/v1/downloads/{id}"), None).await?;
+                let mut out = String::new();
+                for (key, label) in [
+                    ("name", "Name"),
+                    ("status", "State"),
+                    ("size", "Size"),
+                    ("downloaded", "Done"),
+                    ("speed", "Speed"),
+                    ("url", "Link"),
+                    ("folder", "Folder"),
+                    ("error", "Problem"),
+                ] {
+                    if let Some(value) = v.get(key).filter(|x| !x.is_null()) {
+                        out.push_str(&format!("{label}: {}\n", value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string())));
+                    }
+                }
+                Ok(out.trim_end().to_string())
+            } else {
+                link.ensure_running().await?;
+                link.call(reqwest::Method::POST, "/v1/show", None).await?;
+                Ok(String::new())
+            }
         }
         "gui" => {
             if rest.first().map(String::as_str) != Some("exit") {
