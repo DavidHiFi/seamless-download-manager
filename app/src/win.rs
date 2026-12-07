@@ -3,12 +3,16 @@
 use std::ffi::c_void;
 use std::path::Path;
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use sdm_core::settings::WindowRect;
+
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWM_BLURBEHIND, DWMWINDOWATTRIBUTE, DwmEnableBlurBehindWindow, DwmExtendFrameIntoClientArea,
     DwmSetWindowAttribute,
 };
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, HGDIOBJ};
+use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, DeleteObject, GetMonitorInfoW, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONULL, MonitorFromPoint,
+};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW,
@@ -17,7 +21,8 @@ use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, IsIconic, RegisterWindowMessageW, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+    DefWindowProcW, GetWindowRect, IsIconic, IsZoomed, RegisterWindowMessageW, SW_RESTORE, SW_SHOWNORMAL,
+    SetForegroundWindow, ShowWindow,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, s, w};
 
@@ -80,6 +85,26 @@ pub fn hwnd_of(window: &slint::Window) -> Option<HWND> {
         RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut _)),
         _ => None,
     }
+}
+
+/// The saved window spot, shrunk to fit a monitor that exists. `None` when no monitor
+/// holds that spot any more, so the caller falls back to the centred default.
+pub fn fit_rect(x: i32, y: i32, w: u32, h: u32) -> Option<(i32, i32, u32, u32)> {
+    // A point a little inside the title bar decides which monitor owns the window.
+    let probe = POINT { x: x + 80, y: y + 16 };
+    let mon = unsafe { MonitorFromPoint(probe, MONITOR_DEFAULTTONULL) };
+    if mon.is_invalid() {
+        return None;
+    }
+    let mut info = MONITORINFO::default();
+    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    if !unsafe { GetMonitorInfoW(mon, &mut info) }.as_bool() {
+        return None;
+    }
+    let work = info.rcWork;
+    let work_w = (work.right - work.left).max(1) as u32;
+    let work_h = (work.bottom - work.top).max(1) as u32;
+    Some((x, y, w.min(work_w), h.min(work_h)))
 }
 
 /// Applies the house's dark acrylic material to the native window.
@@ -176,6 +201,21 @@ unsafe extern "system" fn taskbar_guard_proc(
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+/// The window's spot right now, for saving. `None` while minimized (Windows reports a
+/// nonsense off-screen rect for a minimized window) or if the handle is gone.
+pub fn window_rect(hwnd: HWND) -> Option<WindowRect> {
+    if hwnd.is_invalid() || unsafe { IsIconic(hwnd) }.as_bool() {
+        return None;
+    }
+    let mut r = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
+        return None;
+    }
+    let w = (r.right - r.left).max(0) as u32;
+    let h = (r.bottom - r.top).max(0) as u32;
+    Some(WindowRect { x: r.left, y: r.top, w, h, maximized: unsafe { IsZoomed(hwnd) }.as_bool() })
 }
 
 /// Brings the window forward. Only called after the user asked for it (tray click, second launch).

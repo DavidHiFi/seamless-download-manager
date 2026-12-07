@@ -79,6 +79,19 @@ fn main() -> Result<()> {
     };
 
     let app = AppWindow::new()?;
+
+    // Put the window back where it was, unless that spot's monitor is gone; then it
+    // opens centred by default instead of off-screen.
+    if let Some(r) = manager.settings().window {
+        let window = app.window();
+        if r.maximized {
+            window.set_maximized(true);
+        } else if let Some((x, y, w, h)) = win::fit_rect(r.x, r.y, r.w, r.h) {
+            window.set_size(slint::PhysicalSize::new(w, h));
+            window.set_position(slint::PhysicalPosition::new(x, y));
+        }
+    }
+
     let shared = Arc::new(Shared {
         dirty: std::sync::atomic::AtomicU8::new(LIST_DIRTY | QUEUES_DIRTY | SETTINGS_DIRTY),
         browser_add: Mutex::new(None),
@@ -123,7 +136,14 @@ fn main() -> Result<()> {
     {
         let shared = shared.clone();
         let manager = manager.clone();
+        let weak = app.as_weak();
         app.window().on_close_requested(move || {
+            if let Some(app) = weak.upgrade()
+                && let Some(hwnd) = win::hwnd_of(app.window())
+                && let Some(rect) = win::window_rect(hwnd)
+            {
+                manager.save_window_rect(rect);
+            }
             if has_tray && manager.settings().use_system_tray && !shared.quitting.load(Ordering::SeqCst) {
                 slint::CloseRequestResponse::HideWindow
             } else {
@@ -730,6 +750,11 @@ fn run_action(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>, n
         "show" => show_window(app, view),
         "quit" => {
             shared.quitting.store(true, Ordering::SeqCst);
+            if let Some(hwnd) = win::hwnd_of(app.window())
+                && let Some(rect) = win::window_rect(hwnd)
+            {
+                manager.save_window_rect(rect);
+            }
             let _ = slint::quit_event_loop();
         }
         "add" | "paste" => {

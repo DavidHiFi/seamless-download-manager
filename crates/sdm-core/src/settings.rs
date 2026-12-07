@@ -120,6 +120,18 @@ pub struct Settings {
     pub wait_for_fresh_links: bool,
     /// How long to wait for the fresh link, in seconds.
     pub link_wait_secs: u64,
+    /// Where the main window was, in physical pixels, so it reopens where it was.
+    pub window: Option<WindowRect>,
+}
+
+/// Physical pixel rect of the main window, saved on close and applied at start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub maximized: bool,
 }
 
 impl fmt::Debug for Settings {
@@ -183,6 +195,7 @@ impl Default for Settings {
             skip_already_downloaded: true,
             wait_for_fresh_links: true,
             link_wait_secs: 300,
+            window: None,
         }
     }
 }
@@ -324,5 +337,27 @@ mod tests {
     #[test]
     fn keys_are_unique() {
         assert_ne!(generate_api_key(), generate_api_key());
+    }
+
+    #[test]
+    fn window_rect_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut s = Settings::load(&path).unwrap();
+        assert!(s.window.is_none());
+        s.window = Some(WindowRect { x: -400, y: 120, w: 1120, h: 700, maximized: false });
+        s.save(&path).unwrap();
+        let reloaded = Settings::load(&path).unwrap();
+        assert_eq!(reloaded.window, Some(WindowRect { x: -400, y: 120, w: 1120, h: 700, maximized: false }));
+    }
+
+    #[test]
+    fn missing_window_key_falls_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, r#"{"thread_count": 4, "api_key": "abc"}"#).unwrap();
+        let s = Settings::load(&path).unwrap();
+        assert_eq!(s.window, None);
+        assert_eq!(s.thread_count, 4);
     }
 }

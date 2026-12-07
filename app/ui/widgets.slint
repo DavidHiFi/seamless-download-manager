@@ -1,10 +1,20 @@
 import { Mocha, Glyph } from "theme.slint";
 
-// The 2px hover edge drawn over a box's resting edge, faded in so nothing jumps.
+// The 2px gradient ring drawn over a box's resting edge, faded in so nothing jumps.
 export component HoverEdge inherits Rectangle {
     in property <bool> lit;
     border-width: 2px;
     border-color: Mocha.hover-edge;
+    background: transparent;
+    opacity: lit ? 1 : 0;
+    animate opacity { duration: Mocha.fast; easing: ease-out; }
+}
+
+// The press twin of HoverEdge: same ring, solid blue, drawn under it while the button is held.
+export component PressEdge inherits Rectangle {
+    in property <bool> lit;
+    border-width: 2px;
+    border-color: Mocha.blue;
     background: transparent;
     opacity: lit ? 1 : 0;
     animate opacity { duration: Mocha.fast; easing: ease-out; }
@@ -32,20 +42,24 @@ export component Button inherits Rectangle {
     min-height: 34px;
     min-width: compact || text == "" ? 34px : 0;
     horizontal-stretch: 0;
+    // The fill never moves; hover and press show on the 2px edge only.
     border-radius: Mocha.r-box;
     border-width: 2px;
-    border-color: primary ? Mocha.blue.with-alpha(0.55) : Mocha.edge;
+    border-color: !enabled ? Mocha.edge
+        : ta.pressed ? Mocha.hover-edge
+        : primary ? Mocha.blue.with-alpha(0.55)
+        : danger && ta.has-hover ? Mocha.red
+        : Mocha.edge;
     background: !enabled ? Mocha.surface0.with-alpha(0.30)
-        : ta.pressed ? Mocha.mauve.with-alpha(0.32)
-        : primary ? Mocha.blue.with-alpha(ta.has-hover ? 0.30 : 0.20)
-        : danger && ta.has-hover ? Mocha.red.with-alpha(0.16)
-        : ta.has-hover ? Mocha.surface0.with-alpha(0.70) : Mocha.surface0.with-alpha(0.38);
+        : primary ? Mocha.blue.with-alpha(0.20)
+        : danger ? Mocha.surface0.with-alpha(0.38)
+        : Mocha.surface0.with-alpha(0.38);
     opacity: enabled ? 1 : 0.4;
-    animate background { duration: Mocha.fast; easing: ease-out; }
+    animate border-color { duration: Mocha.fast; easing: ease-out; }
 
     HoverEdge {
         border-radius: root.border-radius;
-        lit: ta.has-hover && root.enabled;
+        lit: ta.has-hover && root.enabled && !root.danger;
     }
 
     HorizontalLayout {
@@ -88,10 +102,11 @@ export component Switch inherits Rectangle {
     height: 24px;
     border-radius: 12px;
     border-width: 2px;
-    border-color: checked ? Mocha.blue : Mocha.edge;
-    background: ta.pressed ? Mocha.mauve.with-alpha(0.6) : checked ? Mocha.blue.with-alpha(0.85) : Mocha.surface0.with-alpha(0.6);
+    // Rest fill stays put; state shows on the 2px edge and the knob.
+    border-color: ta.pressed || checked ? Mocha.blue : ta.has-hover && enabled ? Mocha.hover-edge : Mocha.edge;
+    background: checked ? Mocha.blue.with-alpha(0.85) : Mocha.surface0.with-alpha(0.6);
     opacity: enabled ? 1 : 0.4;
-    animate background, border-color { duration: Mocha.fast; easing: ease-out; }
+    animate border-color { duration: Mocha.fast; easing: ease-out; }
 
     HoverEdge {
         border-radius: root.border-radius;
@@ -283,10 +298,10 @@ export component Dropdown inherits Rectangle {
     horizontal-stretch: 0;
     border-radius: Mocha.r-box;
     border-width: 2px;
-    border-color: Mocha.edge;
-    background: ta.pressed ? Mocha.mauve.with-alpha(0.25) : ta.has-hover ? Mocha.surface0.with-alpha(0.70) : Mocha.surface0.with-alpha(0.38);
+    border-color: ta.pressed ? Mocha.hover-edge : Mocha.edge;
+    background: Mocha.surface0.with-alpha(0.38);
     opacity: enabled ? 1 : 0.4;
-    animate background { duration: Mocha.fast; easing: ease-out; }
+    animate border-color { duration: Mocha.fast; easing: ease-out; }
 
     HoverEdge {
         border-radius: root.border-radius;

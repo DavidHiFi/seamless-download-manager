@@ -2,7 +2,7 @@ import "../assets/fonts/FiraCodeNerdFont-Regular.ttf";
 import "../assets/fonts/FiraCodeNerdFont-SemiBold.ttf";
 import { AboutSlint } from "std-widgets.slint";
 import { Mocha, Glyph } from "theme.slint";
-import { Button, Card, Switch, Field, Dropdown, Bar, Chip, ScrollThumb, SettingRow, SectionTitle, MenuPanel, MenuRow, HoverEdge } from "widgets.slint";
+import { Button, Card, Switch, Field, Dropdown, Bar, Chip, ScrollThumb, SettingRow, SectionTitle, MenuPanel, MenuRow, HoverEdge, PressEdge } from "widgets.slint";
 
 export { Mocha }
 
@@ -288,7 +288,7 @@ component NavItem inherits Rectangle {
 
     height: 34px;
     border-radius: Mocha.r-box;
-    background: ta.pressed ? Mocha.mauve.with-alpha(0.22) : current ? Mocha.blue.with-alpha(0.16) : ta.has-hover ? Mocha.surface0.with-alpha(0.55) : transparent;
+    background: current ? Mocha.blue.with-alpha(0.16) : transparent;
     border-width: 2px;
     border-color: current ? Mocha.blue.with-alpha(0.45) : transparent;
     animate background, border-color { duration: Mocha.fast; easing: ease-out; }
@@ -298,6 +298,12 @@ component NavItem inherits Rectangle {
     HoverEdge {
         border-radius: root.border-radius;
         lit: ta.has-hover && !root.current;
+    }
+
+    // Press shows on the edge, the same ring as hover; the fill never moves.
+    PressEdge {
+        border-radius: root.border-radius;
+        lit: ta.pressed && !root.current;
     }
 
     HorizontalLayout {
@@ -433,16 +439,21 @@ component DownloadRow inherits Rectangle {
 
     height: 52px;
     border-radius: 10px;
-    background: ta.pressed ? Mocha.mauve.with-alpha(0.16) : item.selected ? Mocha.blue.with-alpha(0.15) : ta.has-hover ? Mocha.surface0.with-alpha(0.45) : transparent;
+    background: item.selected ? Mocha.blue.with-alpha(0.15) : transparent;
     border-width: 2px;
     border-color: item.selected ? Mocha.blue.with-alpha(0.55) : transparent;
-    animate background { duration: 120ms; easing: ease-out; }
+    animate background, border-color { duration: 120ms; easing: ease-out; }
     accessible-role: list-item;
     accessible-label: item.name + ", " + item.status;
 
     HoverEdge {
         border-radius: root.border-radius;
         lit: ta.has-hover && !root.item.selected;
+    }
+
+    PressEdge {
+        border-radius: root.border-radius;
+        lit: ta.pressed && !root.item.selected;
     }
 
     property <color> tone-color: item.tone == 1 ? Mocha.green : item.tone == 2 ? Mocha.blue : item.tone == 3 ? Mocha.peach : item.tone == 4 ? Mocha.red : item.tone == 5 ? Mocha.yellow : Mocha.subtext0;
@@ -1018,9 +1029,9 @@ component DayChip inherits Rectangle {
     height: 28px;
     border-radius: 14px;
     border-width: 2px;
-    border-color: on ? Mocha.blue.with-alpha(0.6) : Mocha.edge;
-    background: ta.pressed ? Mocha.mauve.with-alpha(0.3) : on ? Mocha.blue.with-alpha(0.18) : ta.has-hover ? Mocha.surface0.with-alpha(0.6) : transparent;
-    animate background { duration: Mocha.fast; easing: ease-out; }
+    border-color: on ? Mocha.blue.with-alpha(0.6) : ta.has-hover ? Mocha.hover-edge : Mocha.edge;
+    background: on ? Mocha.blue.with-alpha(0.18) : transparent;
+    animate border-color { duration: Mocha.fast; easing: ease-out; }
     HoverEdge { border-radius: root.border-radius; lit: ta.has-hover; }
     Text { text: root.text; color: root.on ? Mocha.text : Mocha.subtext0; font-size: Mocha.fs-small; horizontal-alignment: center; vertical-alignment: center; }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.on = !root.on; root.toggled(); } }

@@ -15,7 +15,7 @@ use windows::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThread
 
 use crate::checksum;
 use crate::model::{Category, DownloadItem, MAIN_QUEUE_ID, PowerAction, Queue, ResumeState, SourceKind, Status, Weekday, default_categories};
-use crate::settings::Settings;
+use crate::settings::{Settings, WindowRect};
 use crate::store::Store;
 use crate::util::{name_from_url, now_ms, sanitize_name};
 
@@ -1252,6 +1252,17 @@ impl Manager {
 
     pub fn settings(&self) -> Settings {
         self.lock().settings.clone()
+    }
+
+    /// Saves only where the main window was. Quiet on purpose: a failed write must not
+    /// nag over an app that otherwise runs, and the next close tries again.
+    pub fn save_window_rect(&self, rect: WindowRect) {
+        let mut s = self.lock().settings.clone();
+        if s.window == Some(rect) {
+            return;
+        }
+        s.window = Some(rect);
+        let _ = s.save(&self.data_dir.join("settings.json"));
     }
 
     pub fn update_settings(self: &Arc<Self>, new: Settings) -> Result<()> {
