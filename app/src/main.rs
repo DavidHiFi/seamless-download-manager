@@ -1325,6 +1325,31 @@ fn wire_prefs(app: &AppWindow, view: &Rc<RefCell<View>>) {
             });
         });
     }
+    {
+        let weak = weak.clone();
+        prefs.on_connection_check(move || {
+            let Some(app) = weak.upgrade() else { return };
+            app.global::<Prefs>().set_connection_status("Checking...".into());
+            let weak = weak.clone();
+            tokio::spawn(async move {
+                let started = std::time::Instant::now();
+                let client = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(10))
+                    .build();
+                let text = match client {
+                    Ok(client) => match client.get("https://www.google.com/generate_204").send().await {
+                        Ok(reply) if reply.status().is_success() => {
+                            format!("Reachable. {:.0} ms to the answer.", started.elapsed().as_secs_f64() * 1000.0).into()
+                        }
+                        Ok(reply) => format!("The internet answered with an odd reply ({}).", reply.status()).into(),
+                        Err(e) => format!("Could not reach the internet: {e}").into(),
+                    },
+                    Err(e) => format!("Could not start the check: {e}").into(),
+                };
+                let _ = weak.upgrade_in_event_loop(move |app| app.global::<Prefs>().set_connection_status(text));
+            });
+        });
+    }
 }
 
 // ---------- queues ----------

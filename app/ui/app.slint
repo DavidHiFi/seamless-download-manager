@@ -136,6 +136,9 @@ export global Prefs {
     // The video helpers (yt-dlp and ffmpeg): what is installed and fetching an update.
     in-out property <string> helpers-status;
     callback helpers-update();
+    // A one-tap probe of the internet, for "why is nothing downloading".
+    in-out property <string> connection-status;
+    callback connection-check();
 }
 
 // The minute before the computer sleeps or shuts down after a queue.
@@ -923,6 +926,11 @@ component SettingsPage inherits Rectangle {
                     if Prefs.dns-choice == 4: SettingRow {
                         title: "Lookup address";
                         Field { text <=> Prefs.dns-url; placeholder: "https://"; icon: Glyph.globe; max-width: 320px; edited => { Prefs.changed(); } }
+                    }
+                    SettingRow {
+                        title: "Check the connection";
+                        hint: Prefs.connection-status;
+                        Button { text: "Check now"; enabled: Prefs.connection-status != "Checking..."; clicked => { Prefs.connection-check(); } }
                     }
                 }
             }
