@@ -115,6 +115,7 @@ fn kind_of(v: &Value) -> SourceKind {
     match v.get("type").and_then(Value::as_str).map(str::to_ascii_lowercase).as_deref() {
         Some("hls") => SourceKind::Hls,
         Some("torrent") => SourceKind::Torrent,
+        Some("video") => SourceKind::Video,
         _ => {
             // A magnet link is a torrent even when nobody said so.
             if str_field(v, "link").or_else(|| str_field(v, "url")).is_some_and(|u| u.trim_start().starts_with("magnet:?")) {
@@ -142,6 +143,8 @@ fn request_from_source(source: &Value) -> Result<AddRequest, ApiError> {
         suggested_name: str_field(source, "suggestedName"),
         mirrors,
         checksum,
+        video_format: str_field(source, "videoFormat"),
+        audio_only: source.get("audioOnly").and_then(Value::as_bool).unwrap_or(false),
         ..Default::default()
     })
 }

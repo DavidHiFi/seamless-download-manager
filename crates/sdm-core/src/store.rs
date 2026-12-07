@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::dpapi;
 use crate::model::{Category, DownloadItem, PowerAction, Queue, ResumeState, Schedule, SourceKind, Status};
 
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -21,7 +21,7 @@ struct Secrets {
 }
 
 const DOWNLOAD_COLUMNS: &str = "id, url, kind, referrer, user_agent, secrets, folder, name, name_locked, size, downloaded, status, error, \
-     date_added, date_started, date_finished, queue_id, category_id, threads, speed_limit, checksum, resume, mirrors";
+     date_added, date_started, date_finished, queue_id, category_id, threads, speed_limit, checksum, resume, mirrors, video_format, audio_only";
 
 fn seal(item: &DownloadItem) -> Result<Option<Vec<u8>>> {
     if item.headers.is_empty() && item.basic_auth.is_none() {
@@ -47,6 +47,7 @@ fn kind_str(kind: SourceKind) -> &'static str {
         SourceKind::Http => "http",
         SourceKind::Hls => "hls",
         SourceKind::Torrent => "torrent",
+        SourceKind::Video => "video",
     }
 }
 
@@ -62,6 +63,7 @@ fn row_to_item(row: &Row<'_>) -> rusqlite::Result<DownloadItem> {
         kind: match kind.as_str() {
             "hls" => SourceKind::Hls,
             "torrent" => SourceKind::Torrent,
+            "video" => SourceKind::Video,
             _ => SourceKind::Http,
         },
         referrer: row.get(3)?,
@@ -85,6 +87,8 @@ fn row_to_item(row: &Row<'_>) -> rusqlite::Result<DownloadItem> {
         checksum: row.get(20)?,
         resume: resume.and_then(|text| serde_json::from_str::<ResumeState>(&text).ok()),
         mirrors: serde_json::from_str(&mirrors).unwrap_or_default(),
+        video_format: row.get::<_, Option<String>>(23)?.filter(|s| !s.trim().is_empty()),
+        audio_only: row.get::<_, i64>(24)? != 0,
     })
 }
 
@@ -156,6 +160,12 @@ impl Store {
         if version < 3 {
             conn.execute_batch("ALTER TABLE downloads ADD COLUMN mirrors TEXT NOT NULL DEFAULT '[]';")?;
         }
+        if version < 4 {
+            conn.execute_batch(
+                "ALTER TABLE downloads ADD COLUMN video_format TEXT;
+                 ALTER TABLE downloads ADD COLUMN audio_only INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(Store { conn: Mutex::new(conn) })
     }
@@ -170,7 +180,7 @@ impl Store {
         let resume = item.resume.as_ref().map(serde_json::to_string).transpose()?;
         let conn = self.conn();
         conn.execute(
-            &format!("INSERT INTO downloads ({DOWNLOAD_COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)"),
+            &format!("INSERT INTO downloads ({DOWNLOAD_COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)"),
             params![
                 (item.id != 0).then_some(item.id),
                 item.url,
@@ -195,6 +205,8 @@ impl Store {
                 item.checksum,
                 resume,
                 serde_json::to_string(&item.mirrors)?,
+                item.video_format,
+                item.audio_only,
             ],
         )?;
         Ok(if item.id != 0 { item.id } else { conn.last_insert_rowid() })
@@ -206,7 +218,7 @@ impl Store {
         self.conn().execute(
             "UPDATE downloads SET url=?2, kind=?3, referrer=?4, user_agent=?5, secrets=?6, folder=?7, name=?8, name_locked=?9, size=?10, \
              downloaded=?11, status=?12, error=?13, date_added=?14, date_started=?15, date_finished=?16, queue_id=?17, category_id=?18, \
-             threads=?19, speed_limit=?20, checksum=?21, resume=?22, mirrors=?23 WHERE id=?1",
+             threads=?19, speed_limit=?20, checksum=?21, resume=?22, mirrors=?23, video_format=?24, audio_only=?25 WHERE id=?1",
             params![
                 item.id,
                 item.url,
@@ -231,6 +243,8 @@ impl Store {
                 item.checksum,
                 resume,
                 serde_json::to_string(&item.mirrors)?,
+                item.video_format,
+                item.audio_only,
             ],
         )?;
         Ok(())

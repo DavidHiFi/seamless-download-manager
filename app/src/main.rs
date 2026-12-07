@@ -873,6 +873,16 @@ fn looks_like_link(text: &str) -> bool {
     (t.starts_with("http://") || t.starts_with("https://")) && !t.contains(char::is_whitespace)
 }
 
+/// Sites the video grabber knows by shape. The picker can still force it on.
+fn looks_like_video(text: &str) -> bool {
+    const HOSTS: [&str; 12] = [
+        "youtube.com", "youtu.be", "vimeo.com", "dailymotion.com", "twitch.tv", "bilibili.com",
+        "tiktok.com", "soundcloud.com", "x.com", "twitter.com", "instagram.com", "v.redd.it",
+    ];
+    let t = text.trim().to_ascii_lowercase();
+    HOSTS.iter().any(|h| t.contains(h))
+}
+
 fn wire_torrents(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>) {
     let box_ = app.global::<TorrentBox>();
     let weak = app.as_weak();
@@ -949,6 +959,9 @@ fn open_add(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>, req
     };
     let name = req.as_ref().and_then(|r| r.name.clone().or(r.suggested_name.clone())).unwrap_or_default();
     let folder = req.as_ref().and_then(|r| r.folder.clone()).unwrap_or_else(|| settings.default_download_folder.clone());
+    let video = req.as_ref().map(|r| r.kind == SourceKind::Video || looks_like_video(&r.url)).unwrap_or_else(|| looks_like_video(&url));
+    let quality = if req.as_ref().is_some_and(|r| r.audio_only) { 4 } else { 0 };
+    let mirrors_text = req.as_ref().map(|r| r.mirrors.join(", ")).unwrap_or_default();
     {
         let mut v = view.borrow_mut();
         v.pending_add = req;
@@ -957,6 +970,9 @@ fn open_add(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>, req
     add.set_url(url.clone().into());
     add.set_name(name.into());
     add.set_folder(folder.into());
+    add.set_video(video);
+    add.set_video_quality(quality);
+    add.set_mirrors(mirrors_text.into());
     add.set_queue_index(0);
     add.set_info(SharedString::new());
     add.set_info_tone(0);
@@ -990,7 +1006,9 @@ fn start_probe(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>, 
         if shared.probe_gen.load(Ordering::SeqCst) != generation {
             return;
         }
+        let video = looks_like_video(&url);
         let (info, tone, name) = match result {
+            Ok(p) if video => ("A video page; the video grabber takes it from here.".to_string(), 1, Some(p.file_name)),
             Ok(p) if p.is_web_page => ("This link opens a web page, not a file. You can still add it.".to_string(), 4, Some(p.file_name)),
             Ok(p) if p.needs_auth => ("The site wants you signed in. Try the download from your browser instead.".to_string(), 4, None),
             Ok(p) => {
@@ -1005,6 +1023,9 @@ fn start_probe(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>, 
             add.set_checking(false);
             add.set_info(info.into());
             add.set_info_tone(tone);
+            if video {
+                add.set_video(true);
+            }
             if let Some(name) = name.filter(|n| !n.is_empty())
                 && add.get_name().is_empty()
             {
@@ -1067,6 +1088,9 @@ fn wire_add(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>) {
             let name = add.get_name().trim().to_string();
             let user = add.get_user().trim().to_string();
             let basic_auth = if add.get_auth_on() && !user.is_empty() { Some((user, add.get_pass().to_string())) } else { base.basic_auth.clone() };
+            let video = add.get_video();
+            let quality = add.get_video_quality();
+            let mirrors: Vec<String> = add.get_mirrors().split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
             let req = AddRequest {
                 basic_auth,
                 url,
@@ -1075,6 +1099,15 @@ fn wire_add(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>) {
                 queue_id: if start_now { None } else { queue_id },
                 start: start_now,
                 start_queue: false,
+                kind: if video { SourceKind::Video } else { base.kind },
+                mirrors: if mirrors.is_empty() { base.mirrors.clone() } else { mirrors },
+                video_format: match quality {
+                    1 => Some("bv*[height<=1080]+ba/b[height<=1080]/b".into()),
+                    2 => Some("bv*[height<=720]+ba/b[height<=720]/b".into()),
+                    3 => Some("bv*[height<=480]+ba/b[height<=480]/b".into()),
+                    _ => None,
+                },
+                audio_only: video && quality == 4,
                 ..base
             };
             match manager.add(req) {

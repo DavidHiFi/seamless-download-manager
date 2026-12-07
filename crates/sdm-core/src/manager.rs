@@ -57,6 +57,12 @@ pub struct AddRequest {
     /// The digest the finished file must match; wrong bytes fail the download.
     #[serde(default)]
     pub checksum: Option<String>,
+    /// Video pages: the yt-dlp format the picker chose, `None` = best available.
+    #[serde(default)]
+    pub video_format: Option<String>,
+    /// Video pages: keep only the sound, as MP3.
+    #[serde(default)]
+    pub audio_only: bool,
 }
 
 impl fmt::Debug for AddRequest {
@@ -716,6 +722,8 @@ impl Manager {
             item.speed_limit = if req.speed_limit > 0 { req.speed_limit } else { rule.speed_limit };
             item.mirrors = req.mirrors.iter().filter(|m| !m.trim().is_empty()).cloned().collect();
             item.checksum = req.checksum.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
+            item.video_format = req.video_format.as_deref().map(str::trim).filter(|f| !f.is_empty()).map(str::to_string);
+            item.audio_only = req.audio_only;
             let id = self.store.insert_download(&item)?;
             item.id = id;
             st.items.insert(id, item);
@@ -1052,7 +1060,7 @@ impl Manager {
         if let Err(e) = std::fs::create_dir_all(&item.folder) {
             return self.fail_locked(st, id, format!("could not create the folder: {e}"));
         }
-        let spec = job_spec(&item, &st.settings);
+        let spec = job_spec(&item, &st.settings, &self.data_dir);
         let _guard = self.rt.enter();
         let handle = engine.start(spec, item.resume.clone());
         let (cmd, cmd_rx) = mpsc::unbounded_channel();
@@ -1442,7 +1450,7 @@ fn apply_state(item: &mut DownloadItem, state: ResumeState) {
     item.resume = Some(state);
 }
 
-fn job_spec(item: &DownloadItem, s: &Settings) -> JobSpec {
+fn job_spec(item: &DownloadItem, s: &Settings, data_dir: &Path) -> JobSpec {
     let mut spec = JobSpec::new(&item.url, &item.folder);
     spec.kind = item.kind;
     spec.headers = item.headers.clone();
@@ -1465,6 +1473,11 @@ fn job_spec(item: &DownloadItem, s: &Settings) -> JobSpec {
     spec.temp_suffix = s.append_extension_to_incomplete_downloads.then(|| s.temp_suffix.clone());
     spec.apply_server_mtime = s.use_server_last_modified_time;
     spec.on_exists = if s.replace_same_name { OnExists::Overwrite } else { OnExists::Number };
+    if item.kind == SourceKind::Video {
+        spec.video_format = item.video_format.clone();
+        spec.audio_only = item.audio_only;
+        spec.tools_dir = Some(crate::tools::tools_dir(data_dir));
+    }
     spec
 }
 
@@ -1758,9 +1771,9 @@ mod tests {
     #[test]
     fn replace_setting_picks_overwrite() {
         let item = DownloadItem::new("https://e.com/a.zip", "D:\\Dl", "a.zip");
-        assert_eq!(job_spec(&item, &Settings::default()).on_exists, OnExists::Number);
+        assert_eq!(job_spec(&item, &Settings::default(), Path::new(".")).on_exists, OnExists::Number);
         let s = Settings { replace_same_name: true, ..Settings::default() };
-        assert_eq!(job_spec(&item, &s).on_exists, OnExists::Overwrite);
+        assert_eq!(job_spec(&item, &s, Path::new(".")).on_exists, OnExists::Overwrite);
     }
 
     #[test]

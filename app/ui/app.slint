@@ -226,6 +226,11 @@ export global AddBox {
     in-out property <bool> auth-on;
     in-out property <string> user;
     in-out property <string> pass;
+    // Video pages: what to grab. 0 best, 1 1080p, 2 720p, 3 480p, 4 sound only.
+    in-out property <bool> video;
+    in-out property <int> video-quality;
+    // Other links that serve the same file, comma separated.
+    in-out property <string> mirrors;
     callback url-edited(string);
     callback browse();
     callback add(bool);
@@ -1401,6 +1406,17 @@ component AddDialog inherits Rectangle {
                     Field { text <=> AddBox.user; placeholder: "Name"; icon: Glyph.key; }
                     Field { text <=> AddBox.pass; placeholder: "Password"; secret: true; }
                 }
+                if AddBox.video: VerticalLayout {
+                    spacing: 4px;
+                    Text { text: "Grab"; color: Mocha.subtext0; font-size: Mocha.fs-small; }
+                    Dropdown {
+                        min-width: 200px;
+                        options: ["Best available", "1080p or lower", "720p or lower", "480p or lower", "Sound only (MP3)"];
+                        current <=> AddBox.video-quality;
+                    }
+                }
+                Text { text: "Mirrors"; color: Mocha.subtext0; font-size: Mocha.fs-small; }
+                Field { text <=> AddBox.mirrors; placeholder: "Other links for the same file, comma separated"; }
                 Rectangle { height: 4px; }
                 HorizontalLayout {
                     spacing: 8px;

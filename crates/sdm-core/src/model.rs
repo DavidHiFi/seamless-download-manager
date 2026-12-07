@@ -78,6 +78,10 @@ pub struct DownloadItem {
     /// Other links that serve the same file.
     pub mirrors: Vec<String>,
     pub checksum: Option<String>,
+    /// Video pages: the yt-dlp format the picker chose, `None` = best available.
+    pub video_format: Option<String>,
+    /// Video pages: keep only the sound, as MP3.
+    pub audio_only: bool,
     pub resume: Option<ResumeState>,
 }
 
@@ -117,6 +121,8 @@ impl DownloadItem {
             speed_limit: 0,
             mirrors: Vec::new(),
             checksum: None,
+            video_format: None,
+            audio_only: false,
             resume: None,
         }
     }
