@@ -1110,6 +1110,30 @@ fn wire_add(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>) {
                 audio_only: video && quality == 4,
                 ..base
             };
+            // A video job needs yt-dlp and ffmpeg on disk. Fetch them the first time.
+            if video && !sdm_core::tools::helpers_ready(&manager.data_dir(), quality == 4) {
+                add.set_info("Getting the video helpers, one time".into());
+                add.set_info_tone(0);
+                let weak = weak.clone();
+                let data_dir = manager.data_dir().to_path_buf();
+                tokio::spawn(async move {
+                    let result = sdm_core::tools::update(&data_dir).await;
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        let add = app.global::<AddBox>();
+                        match result {
+                            Ok(_) => {
+                                add.set_info("Video helpers ready. Press Add again.".into());
+                                add.set_info_tone(1);
+                            }
+                            Err(e) => {
+                                add.set_info(format!("Could not get the video helpers: {e}").into());
+                                add.set_info_tone(4);
+                            }
+                        }
+                    });
+                });
+                return;
+            }
             match manager.add(req) {
                 Ok(_) => {
                     shared.probe_gen.fetch_add(1, Ordering::SeqCst);
