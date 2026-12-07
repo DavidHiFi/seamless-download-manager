@@ -1184,6 +1184,31 @@ fn load_prefs(app: &AppWindow, manager: &Arc<Manager>) {
     p.set_start_hidden(s.start_minimized_to_tray);
     p.set_tint(s.window_tint);
     extras::load_prefs(app, &s);
+    p.set_helpers_status("Checking...".into());
+    {
+        let weak = app.as_weak();
+        let data_dir = manager.data_dir().to_path_buf();
+        tokio::spawn(async move {
+            let ready = sdm_core::tools::helpers_ready(&data_dir, false);
+            let ffmpeg = sdm_core::tools::ffmpeg_path(&data_dir).is_file();
+            let version = if ready {
+                let dir = data_dir.clone();
+                tokio::task::spawn_blocking(move || sdm_core::tools::helper_version(&sdm_core::tools::ytdlp_path(&dir)))
+                    .await
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let _ = weak.upgrade_in_event_loop(move |app| {
+                let text = match (ready, version.as_str(), ffmpeg) {
+                    (true, v, true) => format!("Ready. yt-dlp {v}").into(),
+                    (true, v, false) => format!("Ready. yt-dlp {v}. The best quality also wants ffmpeg.").into(),
+                    _ => "Not installed. The first video download gets it.".into(),
+                };
+                app.global::<Prefs>().set_helpers_status(text);
+            });
+        });
+    }
     p.set_dirty(false);
 }
 
@@ -1282,6 +1307,22 @@ fn wire_prefs(app: &AppWindow, view: &Rc<RefCell<View>>) {
             if set_clipboard(&key) {
                 toast(&app, &view, "Browser key copied", 1);
             }
+        });
+    }
+    {
+        let (weak, view) = (weak.clone(), view.clone());
+        prefs.on_helpers_update(move || {
+            let Some(app) = weak.upgrade() else { return };
+            app.global::<Prefs>().set_helpers_status("Updating...".into());
+            let weak = weak.clone();
+            let data_dir = view.borrow().manager.data_dir().to_path_buf();
+            tokio::spawn(async move {
+                let text = match sdm_core::tools::update(&data_dir).await {
+                    Ok(version) => format!("Ready. yt-dlp {version}").into(),
+                    Err(e) => format!("Could not update: {e}").into(),
+                };
+                let _ = weak.upgrade_in_event_loop(move |app| app.global::<Prefs>().set_helpers_status(text));
+            });
         });
     }
 }

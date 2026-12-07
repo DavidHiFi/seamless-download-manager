@@ -133,6 +133,9 @@ export global Prefs {
     in-out property <string> sound-fail-name;
     callback choose-sound(bool);
     callback clear-sound(bool);
+    // The video helpers (yt-dlp and ffmpeg): what is installed and fetching an update.
+    in-out property <string> helpers-status;
+    callback helpers-update();
 }
 
 // The minute before the computer sleeps or shuts down after a queue.
@@ -812,6 +815,19 @@ component SettingsPage inherits Rectangle {
                         title: "Show sizes in thousands (KB, MB)";
                         hint: "Off shows 1024-based units.";
                         Switch { checked <=> Prefs.decimal-units; toggled => { Prefs.changed(); } }
+                    }
+                }
+            }
+
+            Card {
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 6px;
+                    SectionTitle { text: "VIDEO"; }
+                    SettingRow {
+                        title: "Video helpers";
+                        hint: Prefs.helpers-status;
+                        Button { text: "Update helpers"; enabled: Prefs.helpers-status != "Updating..."; clicked => { Prefs.helpers-update(); } }
                     }
                 }
             }
