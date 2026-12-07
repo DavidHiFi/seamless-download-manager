@@ -24,6 +24,7 @@ mod meter;
 mod names;
 mod net;
 mod torrent;
+mod video;
 pub use limiter::SpeedLimiter;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -68,6 +69,8 @@ pub enum SourceKind {
     Http,
     Hls,
     Torrent,
+    /// A page that hosts videos (YouTube, Vimeo, ...): fetched through managed yt-dlp.
+    Video,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -109,6 +112,12 @@ pub struct JobSpec {
     /// Seconds to wait for a fresh link when the server says the old one expired.
     /// 0 turns the wait off.
     pub link_wait_secs: u64,
+    /// Video pages: the yt-dlp format the picker chose, `None` = best available.
+    pub video_format: Option<String>,
+    /// Video pages: keep only the sound, as MP3.
+    pub audio_only: bool,
+    /// Folder holding managed helpers (yt-dlp, ffmpeg). `None` disables video jobs.
+    pub tools_dir: Option<PathBuf>,
 }
 
 impl JobSpec {
@@ -133,6 +142,9 @@ impl JobSpec {
             apply_server_mtime: false,
             on_exists: OnExists::Number,
             link_wait_secs: 0,
+            video_format: None,
+            audio_only: false,
+            tools_dir: None,
         }
     }
 }
@@ -344,6 +356,7 @@ impl Engine {
                 SourceKind::Http => job::run(inner, spec, resume, events_tx, control_rx).await,
                 SourceKind::Hls => hls::run(inner, spec, resume, events_tx, control_rx).await,
                 SourceKind::Torrent => torrent::run(inner, spec, resume, events_tx, control_rx).await,
+                SourceKind::Video => video::run(inner, spec, resume, events_tx, control_rx).await,
             }
         });
         JobHandle { events, control }
