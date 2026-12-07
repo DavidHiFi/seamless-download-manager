@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/sdm-engine", "crates/sdm-core", "crates/sdm-api", "crates/sdm-ffi", "app", "host", "setup"]
+members = ["crates/sdm-engine", "crates/sdm-core", "crates/sdm-api", "crates/sdm-ffi", "crates/sdm-mcp", "app", "host", "setup"]
 
 [workspace.package]
 version = "0.2.0"
@@ -8,7 +8,7 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net", "process"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "io-std", "net", "process"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "http2", "socks", "json"] }
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
