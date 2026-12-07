@@ -1152,6 +1152,7 @@ fn load_prefs(app: &AppWindow, manager: &Arc<Manager>) {
     p.set_delete_partial(s.delete_partial_file_on_cancellation);
     p.set_use_categories(s.use_category_by_default);
     p.set_dynamic_parts(s.dynamic_part_creation);
+    p.set_wait_fresh(s.wait_for_fresh_links);
     p.set_decimal_units(is_decimal(s.size_unit));
     p.set_port(s.api_port.to_string().into());
     p.set_autostart(s.auto_start_on_boot);
@@ -1187,6 +1188,7 @@ fn save_prefs(app: &AppWindow, manager: &Arc<Manager>) -> Result<(), String> {
     s.delete_partial_file_on_cancellation = p.get_delete_partial();
     s.use_category_by_default = p.get_use_categories();
     s.dynamic_part_creation = p.get_dynamic_parts();
+    s.wait_for_fresh_links = p.get_wait_fresh();
     let unit = if p.get_decimal_units() { UnitMode::DecimalBytes } else { UnitMode::BinaryBytes };
     s.size_unit = unit;
     s.speed_unit = unit;

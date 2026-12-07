@@ -110,6 +110,7 @@ export global Prefs {
     in-out property <bool> delete-partial;
     in-out property <bool> use-categories;
     in-out property <bool> dynamic-parts;
+    in-out property <bool> wait-fresh;
     in-out property <bool> decimal-units;
     in-out property <string> port;
     in-out property <bool> autostart;
@@ -773,6 +774,11 @@ component SettingsPage inherits Rectangle {
                         title: "Tries before giving up";
                         hint: "Each try waits longer than the last.";
                         NumberField { text <=> Prefs.retries; }
+                    }
+                    SettingRow {
+                        title: "Wait for fresh links";
+                        hint: "One-off links (file hosts) can expire. Pause and wait for a new one from the download's page.";
+                        Switch { checked <=> Prefs.wait-fresh; toggled => { Prefs.changed(); } }
                     }
                     SettingRow {
                         title: "Split big parts while downloading";
