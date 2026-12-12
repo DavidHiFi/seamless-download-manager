@@ -14,7 +14,7 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
             if name != "__pycache__" {
                 collect(root, &p, out);
             }
-        } else if !(name.contains(".bak-") || name.ends_with(".pyc") || name.ends_with(".zip")) {
+        } else if !(name.contains(".bak-") || name.ends_with(".pyc") || name.ends_with(".zip") || name == "prowlarr.json" || name == "jackett.json") {
             out.push(p);
         }
     }
