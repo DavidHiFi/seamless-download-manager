@@ -41,7 +41,7 @@
 
 ## Install
 
-1. Download `seamless-download-manager-setup-<version>.exe` from the latest release and run it.
+1. Download `seamless-download-manager-setup.exe` from the latest release and run it.
 2. Pick what you want (start with Windows, Start menu, connect your browsers) and press **Install**. It installs for your account only, so it needs no admin rights.
 3. Add the browser extension from the same release. Chromium browsers: unzip `extension-chromium.zip`, open the extensions page, turn on developer mode and choose **Load unpacked**. Zen and Firefox: open `seamless-download-manager.xpi`.
 
