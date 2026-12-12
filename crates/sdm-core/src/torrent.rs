@@ -46,6 +46,10 @@ pub struct TorrentResult {
     pub category: TorrentCategory,
     /// Which indexer answered, shown to the user.
     pub site: &'static str,
+    /// Description page URL, if available.
+    pub page: String,
+    /// Publish date string, if available.
+    pub published: String,
 }
 
 fn client() -> Result<reqwest::Client, anyhow::Error> {
@@ -121,6 +125,12 @@ pub async fn search(query: &str, category: Option<TorrentCategory>, limit: usize
         }
     }
     anyhow::ensure!(!all.is_empty(), "no results came back from any site (or they are all unreachable)");
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|r| {
+        let hash = crate::search_plugins::extract_info_hash(&r.magnet);
+        let key = if !hash.is_empty() { hash } else { r.magnet.clone() };
+        seen.insert(key)
+    });
     all.sort_by(|a, b| b.seeders.cmp(&a.seeders).then_with(|| b.size.cmp(&a.size)));
     all.truncate(limit.max(1));
     Ok(all)
@@ -165,7 +175,7 @@ async fn apibay(http: &reqwest::Client, url: &str) -> Result<Vec<TorrentResult>,
     let hits: Vec<ApibayHit> = serde_json::from_str(&text)?;
     let mut out = Vec::new();
     for h in hits {
-        if h.info_hash.is_empty() || h.name.is_empty() {
+        if h.info_hash.is_empty() || h.name.is_empty() || h.info_hash.chars().all(|c| c == '0') {
             continue;
         }
         let tpb_cat: u32 = h.category.trim().parse().unwrap_or(0);
@@ -189,6 +199,8 @@ async fn apibay(http: &reqwest::Client, url: &str) -> Result<Vec<TorrentResult>,
             leechers: h.leechers.trim().parse().unwrap_or(0),
             category,
             site: "the pirate bay",
+            page: String::new(),
+            published: String::new(),
         });
     }
     Ok(out)
@@ -252,6 +264,8 @@ async fn yts(http: &reqwest::Client, url: &str) -> Result<Vec<TorrentResult>, an
                 leechers: t.peers,
                 category: TorrentCategory::Video,
                 site: "yts",
+                page: String::new(),
+                published: String::new(),
             });
         }
     }
@@ -298,6 +312,8 @@ async fn eztv(http: &reqwest::Client, url: &str) -> Result<Vec<TorrentResult>, a
             leechers: t.leechers,
             category: TorrentCategory::Video,
             site: "eztv",
+            page: String::new(),
+            published: String::new(),
         })
         .collect())
 }
@@ -361,6 +377,8 @@ fn parse_nyaa_rss(text: &str) -> Vec<TorrentResult> {
             leechers,
             category: TorrentCategory::parse(&nyaa_category),
             site: "nyaa",
+            page: tag("guid"),
+            published: tag("pubDate"),
         });
     }
     out

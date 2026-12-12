@@ -63,6 +63,31 @@ fn set_default_value(subkey: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+fn set_value(subkey: &str, name: &str, value: &str) -> Result<()> {
+    let key_name = wide(subkey);
+    let data = wide(value);
+    let bytes: Vec<u8> = data.iter().flat_map(|u| u.to_le_bytes()).collect();
+    let mut key = HKEY::default();
+    unsafe {
+        RegCreateKeyExW(HKEY_CURRENT_USER, PCWSTR(key_name.as_ptr()), None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut key, None)
+            .ok()
+            .with_context(|| format!("could not create HKCU\\{subkey}"))?;
+        let set = RegSetValueExW(key, PCWSTR(wide(name).as_ptr()), None, REG_SZ, Some(&bytes));
+        let _ = RegCloseKey(key);
+        set.ok().with_context(|| format!("could not write HKCU\\{subkey}\\{name}"))?;
+    }
+    Ok(())
+}
+
+/// Makes this app the program Windows opens for magnet: links. Per user, no admin needed.
+pub fn register_magnet_handler() -> Result<()> {
+    let app = data_dir()?.join("bin").join("seamless-download-manager.exe");
+    let key = "Software\\Classes\\magnet";
+    set_default_value(key, "URL:Magnet link")?;
+    set_value(key, "URL Protocol", "")?;
+    set_default_value(&format!("{key}\\shell\\open\\command"), &format!("\"{}\" \"%1\"", app.display()))
+}
+
 fn delete_tree(subkey: &str) {
     let key_name = wide(subkey);
     unsafe {
@@ -96,6 +121,7 @@ pub fn install() -> Result<()> {
         let file = if is_firefox { &firefox } else { &chromium };
         set_default_value(&key, &file.to_string_lossy())?;
     }
+    register_magnet_handler()?;
     Ok(())
 }
 
@@ -103,6 +129,7 @@ pub fn uninstall() -> Result<()> {
     for (key, _) in host_keys() {
         delete_tree(&key);
     }
+    delete_tree("Software\\Classes\\magnet");
     let dir = manifest_dir()?;
     let _ = std::fs::remove_file(chromium_path(&dir));
     let _ = std::fs::remove_file(firefox_path(&dir));

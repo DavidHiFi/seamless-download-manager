@@ -67,6 +67,13 @@ Each request is an object with `cmd` plus the fields shown.
 | `probe` | `url`, `headers` (list of `[name, value]`) | `{job}`; result: `final_url`, `file_name`, `total`, `resumable`, `content_type`, `is_web_page`, `needs_auth` |
 | `checksum` | `id` or `path`, `kind` (MD5, SHA-1, SHA-256, SHA-512), `expected` (optional) | `{job}`; result: `sum`, `kind`, `matches` (true, false or null) |
 | `check_update` | `current` (optional version) | `{job}`; result: `{release:false}` or `{release, tag, url, newer}` |
+| `torrent_search` | `query`, `category` (default `"all"`), `plugins` (`"enabled"`, `"all"`, or comma-separated ids) | `{job}`; result: `{hits:[...], statuses:[...]}` |
+| `search_download` | `engine_id`, `link` | `{job}`; result: `{link}` (magnet or local `.torrent` path) |
+| `search_plugins` | | list of installed nova3 and native plugins (`id, name, version, url, categories, enabled, kind, has_download`) |
+| `search_plugin_toggle` | `id`, `enabled` | ok |
+| `search_plugin_install` | `source` (local `.py` path or URL) | plugin info (or `{job}` for URL) |
+| `search_plugin_remove` | `id` | ok |
+| `search_import_qbt` | | `{plugins_copied, rss_copied, ...}` |
 | `job` | `job` | `{done:false}` or `{done:true, ok, result}` / `{done:true, ok:false, error}` (read once) |
 | `power` | `action` (sleep, hibernate, shutdown, restart) | ok; with `SDM_POWER_DRY_RUN` set, writes `power-dry-run.txt` instead |
 
@@ -79,7 +86,7 @@ date_finished, queue_id, category_id, connections, speed_limit`. `status` is one
 
 ### Add request
 
-`url` (required), `kind` (`"Http"` or `"Hls"` for a stream playlist, default Http), `headers`, `referrer`,
+`url` (required; accepts `http://`, `https://`, `magnet:?`, or a local `.torrent` file path), `kind` (`"Http"`, `"Hls"`, `"Torrent"`, or `"Video"`, auto-detected for magnets and `.torrent` files), `headers`, `referrer`,
 `suggested_name`, `folder`, `name`, `queue_id`, `category_id`, `start`, `start_queue`,
 `basic_auth` (`[name, password]`), `user_agent`, `threads`, `speed_limit`, `again` (true downloads a link even when the same file already finished and is still on disk). Leave out what
 you do not set.

@@ -647,6 +647,9 @@ impl Manager {
             proxy: s.proxy.clone(),
             doh_url: s.doh_url(),
             global_limit: self.limiter.clone(),
+            torrent_listen_port: s.torrent.listen_port,
+            torrent_upload_limit_bps: s.torrent.upload_limit_kbs.saturating_mul(1024),
+            torrent_download_limit_bps: s.torrent.download_limit_kbs.saturating_mul(1024),
             ..defaults
         };
         let engine = Engine::new(cfg).map_err(|e| anyhow!("{e}"))?;
@@ -658,9 +661,22 @@ impl Manager {
 
     pub fn add(self: &Arc<Self>, req: AddRequest) -> Result<i64> {
         let url = req.url.trim().to_string();
-        let parsed = url::Url::parse(&url).map_err(|_| anyhow!("that link is not valid"))?;
-        if !matches!(parsed.scheme(), "http" | "https") {
-            bail!("only http and https links can be downloaded");
+        let is_magnet = url.starts_with("magnet:?");
+        let is_local_torrent = !is_magnet
+            && !url.starts_with("http://")
+            && !url.starts_with("https://")
+            && url.to_ascii_lowercase().ends_with(".torrent")
+            && Path::new(&url).is_file();
+        let effective_kind = if is_magnet || is_local_torrent {
+            SourceKind::Torrent
+        } else {
+            req.kind
+        };
+        if !is_magnet && !is_local_torrent {
+            let parsed = url::Url::parse(&url).map_err(|_| anyhow!("that link is not valid"))?;
+            if !matches!(parsed.scheme(), "http" | "https") {
+                bail!("only http, https, magnet links, and .torrent files can be downloaded");
+            }
         }
         let referrer = req.referrer.clone().filter(|r| !r.trim().is_empty());
         let key = (url.clone(), referrer.clone().unwrap_or_default());
@@ -687,16 +703,27 @@ impl Manager {
 
             let explicit_name = req.name.as_deref().or(req.suggested_name.as_deref()).map(str::trim).filter(|n| !n.is_empty());
             let name_locked = explicit_name.is_some();
-            let name = explicit_name.map(sanitize_name).or_else(|| name_from_url(&url)).unwrap_or_else(|| "download".into());
+            let name = explicit_name
+                .map(sanitize_name)
+                .or_else(|| if is_magnet { sdm_engine::magnet_display_name(&url).map(|n| sanitize_name(&n)) } else { None })
+                .or_else(|| if is_local_torrent { Path::new(&url).file_stem().map(|s| sanitize_name(&s.to_string_lossy())) } else { None })
+                .or_else(|| name_from_url(&url))
+                .unwrap_or_else(|| "download".into());
 
             let by_id = req.category_id.and_then(|cid| st.categories.iter().find(|c| c.id == cid));
             let matched = by_id.or_else(|| {
                 if st.settings.use_category_by_default { st.categories.iter().find(|c| c.matches(&name, &url)) } else { None }
             });
+            let torrent_default = if effective_kind == SourceKind::Torrent && !st.settings.torrent.default_save_path.trim().is_empty() {
+                Some(st.settings.torrent.default_save_path.clone())
+            } else {
+                None
+            };
             let folder = req
                 .folder
                 .clone()
                 .filter(|f| !f.trim().is_empty())
+                .or(torrent_default)
                 .or_else(|| matched.filter(|c| c.use_folder && !c.folder.is_empty()).map(|c| c.folder.clone()))
                 .unwrap_or_else(|| st.settings.default_download_folder.clone());
 
@@ -704,7 +731,7 @@ impl Manager {
                 .filter(|q| st.queues.iter().any(|queue| queue.id == *q));
 
             let mut item = DownloadItem::new(url, folder, name);
-            item.kind = req.kind;
+            item.kind = effective_kind;
             item.headers = req.headers;
             item.referrer = referrer;
             item.name_locked = name_locked;
@@ -1265,6 +1292,18 @@ impl Manager {
         let _ = s.save(&self.data_dir.join("settings.json"));
     }
 
+    /// Saves only the sidebar's open state and width. Quiet like `save_window_rect`.
+    pub fn save_sidebar(&self, open: bool, width: u32) {
+        let width = width.clamp(180, 420);
+        let mut st = self.lock();
+        if st.settings.sidebar_open == open && st.settings.sidebar_width == width {
+            return;
+        }
+        st.settings.sidebar_open = open;
+        st.settings.sidebar_width = width;
+        let _ = st.settings.save(&self.data_dir.join("settings.json"));
+    }
+
     pub fn update_settings(self: &Arc<Self>, new: Settings) -> Result<()> {
         if new.thread_count == 0 {
             bail!("the number of connections must be at least 1");
@@ -1488,6 +1527,15 @@ fn job_spec(item: &DownloadItem, s: &Settings, data_dir: &Path) -> JobSpec {
         spec.video_format = item.video_format.clone();
         spec.audio_only = item.audio_only;
         spec.tools_dir = Some(crate::tools::tools_dir(data_dir));
+    }
+    if item.kind == SourceKind::Torrent {
+        if s.torrent.incomplete_enabled && !s.torrent.incomplete_path.trim().is_empty() {
+            spec.torrent_incomplete_dir = Some(PathBuf::from(s.torrent.incomplete_path.trim()));
+        }
+        spec.torrent_seed_enabled = s.torrent.seed_enabled;
+        spec.torrent_max_ratio = s.torrent.max_ratio;
+        spec.torrent_max_seed_minutes = s.torrent.max_seed_minutes;
+        spec.torrent_metadata_timeout_secs = s.torrent.metadata_timeout_secs;
     }
     spec
 }

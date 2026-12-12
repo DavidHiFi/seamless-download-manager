@@ -12,20 +12,24 @@ export global Mocha {
     out property <color> subtext0: #a6adc8;
     out property <color> blue: #89b4fa;
     out property <color> mauve: #cba6f7;
+    out property <color> lavender: #b4befe;
     out property <color> green: #a6e3a1;
     out property <color> peach: #fab387;
     out property <color> red: #f38ba8;
     out property <color> yellow: #f9e2af;
 
-    out property <color> edge: #45475a.with-alpha(0.9);
+    out property <color> edge: #45475a;
     out property <brush> hover-edge: @linear-gradient(45deg, #89b4fa 0%, #cba6f7 100%);
-    out property <color> dock: #181825.with-alpha(0.32);
-    out property <color> card: #181825.with-alpha(0.42);
+    out property <brush> thumb-grad: @linear-gradient(180deg, #89b4fa 0%, #cba6f7 100%);
+    out property <brush> switch-grad: @linear-gradient(90deg, #89b4fa 0%, #cba6f7 100%);
+    out property <color> dock: #181825.with-alpha(0.78);
+    out property <color> card: #181825.with-alpha(0.82);
+    out property <color> field: #313244.with-alpha(0.38);
     out property <color> popup: #1e1e2e;
 
-    out property <length> r-card: 14px;
-    out property <length> r-popup: 10px;
-    out property <length> r-box: 8px;
+    out property <length> r-card: 16px;
+    out property <length> r-popup: 16px;
+    out property <length> r-box: 12px;
     out property <duration> fast: 150ms;
 
     out property <length> fs-small: 12px;
@@ -58,6 +62,8 @@ export global Glyph {
     out property <string> close: "\u{f00d}";
     out property <string> heart: "\u{f004}";
     out property <string> chevron: "\u{f078}";
+    out property <string> chevron-left: "\u{f053}";
+    out property <string> chevron-right: "\u{f054}";
     out property <string> file: "\u{f016}";
     out property <string> archive: "\u{f1c6}";
     out property <string> video: "\u{f1c8}";

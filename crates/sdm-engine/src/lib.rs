@@ -47,6 +47,12 @@ pub struct EngineConfig {
     pub doh_url: Option<String>,
     /// Shared across every job; rate 0 means unlimited.
     pub global_limit: Arc<SpeedLimiter>,
+    /// Torrent incoming listening port (0 = automatic).
+    pub torrent_listen_port: u16,
+    /// Global torrent upload limit in bytes/sec (0 = unlimited).
+    pub torrent_upload_limit_bps: u64,
+    /// Global torrent download limit in bytes/sec (0 = unlimited).
+    pub torrent_download_limit_bps: u64,
 }
 
 impl Default for EngineConfig {
@@ -59,6 +65,9 @@ impl Default for EngineConfig {
             proxy: ProxyConfig::System,
             doh_url: None,
             global_limit: Arc::new(SpeedLimiter::new(0)),
+            torrent_listen_port: 7776,
+            torrent_upload_limit_bps: 0,
+            torrent_download_limit_bps: 0,
         }
     }
 }
@@ -118,6 +127,16 @@ pub struct JobSpec {
     pub audio_only: bool,
     /// Folder holding managed helpers (yt-dlp, ffmpeg). `None` disables video jobs.
     pub tools_dir: Option<PathBuf>,
+    /// Torrent: download into this incomplete folder first, then move to `dest_dir` when complete.
+    pub torrent_incomplete_dir: Option<PathBuf>,
+    /// Torrent: keep seeding after 100% until ratio/time limit is reached.
+    pub torrent_seed_enabled: bool,
+    /// Torrent: stop seeding at this upload ratio (0.0 = stop immediately).
+    pub torrent_max_ratio: f32,
+    /// Torrent: stop seeding after this many minutes (0 = no time limit).
+    pub torrent_max_seed_minutes: u32,
+    /// Torrent: seconds to wait for metadata before retrying/failing.
+    pub torrent_metadata_timeout_secs: u64,
 }
 
 impl JobSpec {
@@ -145,6 +164,11 @@ impl JobSpec {
             video_format: None,
             audio_only: false,
             tools_dir: None,
+            torrent_incomplete_dir: None,
+            torrent_seed_enabled: false,
+            torrent_max_ratio: 0.0,
+            torrent_max_seed_minutes: 0,
+            torrent_metadata_timeout_secs: 120,
         }
     }
 }
@@ -314,6 +338,7 @@ pub(crate) struct EngineInner {
     pub(crate) cfg: EngineConfig,
     pub(crate) client: reqwest::Client,
     pub(crate) hosts: Mutex<HashMap<String, HostStat>>,
+    pub(crate) torrent_session: tokio::sync::Mutex<Option<Arc<librqbit::Session>>>,
 }
 
 impl EngineInner {
@@ -336,7 +361,14 @@ impl EngineInner {
 impl Engine {
     pub fn new(cfg: EngineConfig) -> Result<Self, EngineError> {
         let client = net::build_client(&cfg)?;
-        Ok(Self { inner: Arc::new(EngineInner { cfg, client, hosts: Mutex::new(HashMap::new()) }) })
+        Ok(Self {
+            inner: Arc::new(EngineInner {
+                cfg,
+                client,
+                hosts: Mutex::new(HashMap::new()),
+                torrent_session: tokio::sync::Mutex::new(None),
+            }),
+        })
     }
 
     /// Ask the server about a link without downloading it (add dialog).

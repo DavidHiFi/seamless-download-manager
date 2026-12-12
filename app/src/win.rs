@@ -2,6 +2,7 @@
 
 use std::ffi::c_void;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use sdm_core::settings::WindowRect;
 
@@ -34,9 +35,20 @@ const WCA_ACCENT_POLICY: i32 = 19;
 const ACCENT_DISABLED: i32 = 0;
 const ACCENT_ENABLE_ACRYLICBLURBEHIND: i32 = 4;
 const ACCENT_FLAGS: u32 = 2;
-const ACCENT_COLOR: u32 = 0x012E1E1E;
+const WM_SHOWWINDOW: u32 = 0x0018;
+const WM_THEMECHANGED: u32 = 0x031A;
+const WM_DWMCOMPOSITIONCHANGED: u32 = 0x031E;
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_VALUE: PCWSTR = w!("SeamlessDownloadManager");
+
+/// Stored ABGR accent colour so re-apply on WM_SHOWWINDOW / theme change keeps the user's tint.
+static GLASS_ABGR: AtomicU32 = AtomicU32::new(0x8C1B1111);
+
+fn tint_to_abgr(tint: f32) -> u32 {
+    let alpha = (tint.clamp(0.18, 0.88) * 255.0).round() as u32;
+    // Crust #11111B in ABGR is 0xAA_1B_11_11: matches title bar and client area as one sheet.
+    (alpha << 24) | 0x001B_1111
+}
 
 #[repr(C)]
 struct AccentPolicy {
@@ -107,8 +119,19 @@ pub fn fit_rect(x: i32, y: i32, w: u32, h: u32) -> Option<(i32, i32, u32, u32)> 
     Some((x, y, w.min(work_w), h.min(work_h)))
 }
 
-/// Applies the house's dark acrylic material to the native window.
+/// Applies the house's dark acrylic material to the native window with one continuous
+/// Mocha crust tint across both the native title bar and the client area (zero seam).
 pub fn apply_glass(hwnd: HWND) {
+    apply_glass_abgr(hwnd, GLASS_ABGR.load(Ordering::Relaxed));
+}
+
+pub fn set_glass_tint(hwnd: HWND, tint: f32) {
+    let abgr = tint_to_abgr(tint);
+    GLASS_ABGR.store(abgr, Ordering::Relaxed);
+    apply_glass_abgr(hwnd, abgr);
+}
+
+fn apply_glass_abgr(hwnd: HWND, abgr: u32) {
     unsafe {
         let dark = 1i32;
         let no_backdrop = 1i32;
@@ -162,7 +185,7 @@ pub fn apply_glass(hwnd: HWND) {
         let acrylic = AccentPolicy {
             state: ACCENT_ENABLE_ACRYLICBLURBEHIND,
             flags: ACCENT_FLAGS,
-            gradient_color: ACCENT_COLOR,
+            gradient_color: abgr,
             animation_id: 0,
         };
         let _ = set_window_composition_attribute(hwnd, &acrylic);
@@ -199,6 +222,12 @@ unsafe extern "system" fn taskbar_guard_proc(
     let created = *TASKBAR_CREATED.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
     if msg == created && created != 0 {
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
+    if (msg == WM_SHOWWINDOW && wparam.0 != 0)
+        || msg == WM_THEMECHANGED
+        || msg == WM_DWMCOMPOSITIONCHANGED
+    {
+        apply_glass(hwnd);
     }
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
