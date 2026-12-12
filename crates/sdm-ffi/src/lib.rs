@@ -479,6 +479,85 @@ fn command(core: &Core, req: &Value) -> Result<Value> {
             let current = req.get("current").and_then(Value::as_str).unwrap_or(env!("CARGO_PKG_VERSION")).to_string();
             spawn_job(core, async move { latest_release(&current).await })
         }
+        "torrent_search" => {
+            let query = text(req, "query")?.to_string();
+            let category = req.get("category").and_then(Value::as_str).unwrap_or("all").to_string();
+            let scope = req.get("plugins").and_then(Value::as_str).unwrap_or("enabled").to_string();
+            let data_dir = m.data_dir().to_path_buf();
+            let search_settings = m.settings().search.clone();
+            spawn_job(core, async move {
+                let res = sdm_core::search_plugins::search(&data_dir, &search_settings, &query, &category, &scope)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                serde_json::to_value(res).map_err(|e| e.to_string())
+            })
+        }
+        "search_download" => {
+            let engine_id = req.get("engine_id").and_then(Value::as_str).unwrap_or("").to_string();
+            let link = text(req, "link")?.to_string();
+            let data_dir = m.data_dir().to_path_buf();
+            let py = m.settings().search.python_path.clone();
+            spawn_job(core, async move {
+                let resolved = sdm_core::search_plugins::resolve_download(&data_dir, &py, &engine_id, &link)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "link": resolved }))
+            })
+        }
+        "search_plugins" => {
+            let list = sdm_core::search_plugins::list_plugins(m.data_dir(), &m.settings().search);
+            serde_json::to_value(list)?
+        }
+        "search_plugin_toggle" => {
+            let plugin_id = text(req, "id")?.to_string();
+            let enabled = req.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+            let mut s = m.settings();
+            if enabled {
+                s.search.disabled_plugins.retain(|p| p != &plugin_id);
+            } else if !s.search.disabled_plugins.iter().any(|p| p == &plugin_id) {
+                s.search.disabled_plugins.push(plugin_id);
+            }
+            m.update_settings(s)?;
+            json!({ "ok": true })
+        }
+        "search_plugin_install" => {
+            let source = text(req, "source")?.to_string();
+            let data_dir = m.data_dir().to_path_buf();
+            if source.starts_with("http://") || source.starts_with("https://") {
+                spawn_job(core, async move {
+                    let info = sdm_core::search_plugins::install_plugin_url(&data_dir, &source)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    serde_json::to_value(info).map_err(|e| e.to_string())
+                })
+            } else {
+                let info = sdm_core::search_plugins::install_plugin_file(&data_dir, Path::new(&source))?;
+                serde_json::to_value(info)?
+            }
+        }
+        "search_plugin_remove" => {
+            let plugin_id = text(req, "id")?;
+            sdm_core::search_plugins::remove_plugin(m.data_dir(), plugin_id)?;
+            json!({ "ok": true })
+        }
+        "search_import_qbt" => {
+            let summary = sdm_core::search_plugins::import_from_qbittorrent(m.data_dir())?;
+            let mut s = m.settings();
+            if let Some(u) = &summary.prowlarr_url {
+                s.search.prowlarr_url = u.clone();
+            }
+            if let Some(k) = &summary.prowlarr_key {
+                s.search.prowlarr_api_key = k.clone();
+            }
+            if let Some(u) = &summary.jackett_url {
+                s.search.jackett_url = u.clone();
+            }
+            if let Some(k) = &summary.jackett_key {
+                s.search.jackett_api_key = k.clone();
+            }
+            m.update_settings(s)?;
+            serde_json::to_value(summary)?
+        }
         "job" => {
             let job = arg(req, "job")?.as_u64().ok_or_else(|| anyhow!("\"job\" must be a number"))?;
             let mut jobs = core.jobs.lock().unwrap();

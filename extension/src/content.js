@@ -24,34 +24,29 @@
     .glass {
       position: relative;
       color: #CDD6F4;
-      background: #1E1E2E;
       border-radius: 12px;
+      border: 2px solid transparent;
+      background-origin: border-box;
+      background-clip: padding-box, border-box;
+      background-image:
+        linear-gradient(#1E1E2E, #1E1E2E),
+        linear-gradient(#45475A, #45475A);
+      box-shadow: 0 8px 24px rgb(17 17 27 / .55);
+      transition: box-shadow 150ms ease;
     }
-    @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-      .glass {
-        background: rgb(24 24 37 / .55);
-        -webkit-backdrop-filter: blur(22px) saturate(1.25);
-        backdrop-filter: blur(22px) saturate(1.25);
-      }
+    .glass:hover {
+      background-image:
+        linear-gradient(#1E1E2E, #1E1E2E),
+        linear-gradient(45deg, #89B4FA, #CBA6F7);
     }
-    .glass::before, .glass::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      padding: 2px;
-      border-radius: inherit;
-      pointer-events: none;
-      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-      -webkit-mask-composite: xor;
-      mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-      mask-composite: exclude;
-      transition: opacity 150ms ease;
-    }
-    .glass::before { background: rgb(69 71 90 / .9); }
-    .glass::after { background: linear-gradient(45deg, #89B4FA, #CBA6F7); opacity: 0; }
-    .glass:hover::after { opacity: 1; }
     button {
-      all: unset;
+      appearance: none;
+      box-sizing: border-box;
+      background: none;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      font: inherit;
       cursor: pointer;
       color: inherit;
       font-size: 14px;
@@ -64,11 +59,15 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 8px 8px 8px 14px;
+      padding: 6px 8px 6px 14px;
       border-radius: 999px;
       font-size: 14px;
     }
-    .pill:active::after { background: #CBA6F7; opacity: 1; }
+    .pill:active {
+      background-image:
+        linear-gradient(#1E1E2E, #1E1E2E),
+        linear-gradient(#CBA6F7, #CBA6F7);
+    }
     .pill .go { padding: 2px 4px; }
     .pill .x { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 999px; color: #A6ADC8; }
     .pill .x:hover { background: #313244; color: #CDD6F4; }

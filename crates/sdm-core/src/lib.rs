@@ -2,6 +2,7 @@ pub mod checksum;
 pub mod fetch;
 pub mod manager;
 pub mod model;
+pub mod search_plugins;
 pub mod settings;
 pub mod store;
 pub mod torrent;

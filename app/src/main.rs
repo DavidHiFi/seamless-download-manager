@@ -44,6 +44,8 @@ struct View {
     queue_ids: Vec<i64>,
     taskbar_guarded: bool,
     toast_gen: u64,
+    history: Vec<String>,
+    hist_idx: usize,
 }
 
 /// Flags and hand-offs written by the background threads, read by the window timer.
@@ -54,6 +56,8 @@ struct Shared {
     quitting: AtomicBool,
     /// A queue that ended with a power step, picked up by the window timer.
     power: Mutex<Option<(String, PowerAction)>>,
+    /// A message a background task wants shown as a toast, with its tone.
+    notice: Mutex<Option<(String, i32)>>,
 }
 
 fn main() -> Result<()> {
@@ -67,7 +71,13 @@ fn main() -> Result<()> {
     let dir = data_dir();
 
     let Some(_instance) = win::claim_instance() else {
-        rt.block_on(wake_running_copy(&dir));
+        // A magnet (or http) link handed to a second launch goes to the running
+        // copy, which normally sits in the tray — otherwise the click is lost.
+        let forwarded = args
+            .iter()
+            .find(|a| a.starts_with("http://") || a.starts_with("https://") || a.starts_with("magnet:"))
+            .cloned();
+        rt.block_on(wake_running_copy(&dir, forwarded));
         return Ok(());
     };
 
@@ -79,6 +89,14 @@ fn main() -> Result<()> {
     };
 
     let app = AppWindow::new()?;
+
+    // The downloads sidebar reopens folded or open, at the width it was dragged to.
+    {
+        let settings = manager.settings();
+        let ui = app.global::<Ui>();
+        ui.set_sidebar_open(settings.sidebar_open);
+        ui.set_sidebar_width(settings.sidebar_width.clamp(180, 420) as f32);
+    }
 
     // Put the window back where it was, unless that spot's monitor is gone; then it
     // opens centred by default instead of off-screen.
@@ -98,6 +116,7 @@ fn main() -> Result<()> {
         probe_gen: AtomicU64::new(0),
         quitting: AtomicBool::new(false),
         power: Mutex::new(None),
+        notice: Mutex::new(None),
     });
     let view = Rc::new(RefCell::new(View {
         manager: manager.clone(),
@@ -112,6 +131,8 @@ fn main() -> Result<()> {
         queue_ids: Vec::new(),
         taskbar_guarded: false,
         toast_gen: 0,
+        history: vec!["list".into()],
+        hist_idx: 0,
     }));
 
     {
@@ -185,6 +206,10 @@ fn main() -> Result<()> {
             if let Some((queue, action)) = power {
                 extras::start_power(&app, &queue, action);
             }
+            let notice = shared.notice.lock().ok().and_then(|mut slot| slot.take());
+            if let Some((text, tone)) = notice {
+                toast(&app, &view, text, tone);
+            }
         });
     }
 
@@ -192,8 +217,15 @@ fn main() -> Result<()> {
     if !start_hidden {
         show_window(&app, &view);
     }
-    if let Some(url) = std::env::args().skip(1).find(|a| a.starts_with("http://") || a.starts_with("https://")) {
-        let req = AddRequest { url, ..Default::default() };
+    if let Some(url) = std::env::args()
+        .skip(1)
+        .find(|a| a.starts_with("http://") || a.starts_with("https://") || a.starts_with("magnet:"))
+    {
+        let req = AddRequest {
+            kind: if url.starts_with("magnet:") { SourceKind::Torrent } else { SourceKind::default() },
+            url,
+            ..Default::default()
+        };
         show_window(&app, &view);
         open_add(&app, &view, &shared, Some(req));
     }
@@ -210,12 +242,24 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// A second launch asks the running copy to come forward, then exits.
-async fn wake_running_copy(dir: &std::path::Path) {
+/// A second launch hands its link (if any) to the running copy, asks it to
+/// come forward, then exits.
+async fn wake_running_copy(dir: &std::path::Path, link: Option<String>) {
     let Ok(settings) = sdm_core::Settings::load(&dir.join("settings.json")) else { return };
     let client = reqwest::Client::new();
+    let base = format!("http://127.0.0.1:{}", settings.api_port);
+    if let Some(url) = link {
+        let kind = if url.starts_with("magnet:") { "torrent" } else { "http" };
+        let _ = client
+            .post(format!("{base}/add"))
+            .header("X-Api-Key", &settings.api_key)
+            .json(&serde_json::json!({ "items": [{ "link": url, "type": kind }] }))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await;
+    }
     let _ = client
-        .post(format!("http://127.0.0.1:{}/v1/show", settings.api_port))
+        .post(format!("{base}/v1/show"))
         .header("X-Api-Key", settings.api_key)
         .timeout(Duration::from_secs(3))
         .send()
@@ -286,7 +330,8 @@ fn show_window_with(app: &AppWindow, view: &Rc<RefCell<View>>, forward: bool) {
     slint::Timer::single_shot(Duration::from_millis(30), move || {
         let Some(app) = weak.upgrade() else { return };
         if let Some(hwnd) = win::hwnd_of(app.window()) {
-            win::apply_glass(hwnd);
+            let tint = view.borrow().manager.settings().window_tint;
+            win::set_glass_tint(hwnd, tint);
             let mut v = view.borrow_mut();
             if !v.taskbar_guarded {
                 win::guard_taskbar_restart(hwnd);
@@ -565,16 +610,54 @@ fn wire_list(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>) {
         let (weak, view) = (weak.clone(), view.clone());
         ui.on_set_page(move |page| {
             let Some(app) = weak.upgrade() else { return };
-            if page == "settings" {
-                load_prefs(&app, &view.borrow().manager);
+            let target = page.to_string();
+            {
+                let mut v = view.borrow_mut();
+                if v.history.get(v.hist_idx).map(|s| s.as_str()) != Some(target.as_str()) {
+                    let at = v.hist_idx;
+                    v.history.truncate(at + 1);
+                    v.history.push(target.clone());
+                    v.hist_idx = v.history.len() - 1;
+                }
             }
-            if page == "queues" {
-                refresh_queues(&app, &mut view.borrow_mut());
-            }
-            if page == "about" {
-                extras::check_update_once(&app);
-            }
-            app.global::<Ui>().set_page(page);
+            apply_page_nav(&app, &view, &target);
+        });
+    }
+    {
+        let (weak, view) = (weak.clone(), view.clone());
+        ui.on_go_back(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let target = {
+                let mut v = view.borrow_mut();
+                if v.hist_idx == 0 {
+                    return;
+                }
+                v.hist_idx -= 1;
+                v.history[v.hist_idx].clone()
+            };
+            apply_page_nav(&app, &view, &target);
+        });
+    }
+    {
+        let (weak, view) = (weak.clone(), view.clone());
+        ui.on_go_forward(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let target = {
+                let mut v = view.borrow_mut();
+                if v.hist_idx + 1 >= v.history.len() {
+                    return;
+                }
+                v.hist_idx += 1;
+                v.history[v.hist_idx].clone()
+            };
+            apply_page_nav(&app, &view, &target);
+        });
+    }
+    {
+        let view = view.clone();
+        ui.on_open_data_folder(move || {
+            let dir = view.borrow().manager.data_dir().to_path_buf();
+            win::shell_open(&dir.to_string_lossy());
         });
     }
     {
@@ -676,6 +759,12 @@ fn wire_list(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>) {
             } else {
                 toast(&app, &view, if ids.len() == 1 { "Removed".to_string() } else { format!("Removed {}", ids.len()) }, 0);
             }
+        });
+    }
+    {
+        let view = view.clone();
+        ui.on_sidebar_changed(move |open, width| {
+            view.borrow().manager.save_sidebar(open, width.round() as u32);
         });
     }
     {
@@ -891,11 +980,63 @@ fn set_clipboard(text: &str) -> bool {
     arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_string())).is_ok()
 }
 
+fn apply_page_nav(app: &AppWindow, view: &Rc<RefCell<View>>, page: &str) {
+    if page == "settings" {
+        load_prefs(app, &view.borrow().manager);
+    }
+    if page == "queues" {
+        refresh_queues(app, &mut view.borrow_mut());
+    }
+    if page == "about" {
+        extras::check_update_once(app);
+    }
+    if page == "torrents" {
+        refresh_search_scopes(app, &view.borrow().manager);
+    }
+    let ui = app.global::<Ui>();
+    ui.set_page(page.into());
+    let v = view.borrow();
+    ui.set_can_back(v.hist_idx > 0);
+    ui.set_can_forward(v.hist_idx + 1 < v.history.len());
+}
+
+fn refresh_search_scopes(app: &AppWindow, manager: &Arc<Manager>) {
+    let plugins = sdm_core::search_plugins::list_plugins(manager.data_dir(), &manager.settings().search);
+    let mut scopes: Vec<SharedString> = vec!["Enabled plugins".into(), "All plugins".into()];
+    for p in &plugins {
+        scopes.push(p.name.as_str().into());
+    }
+    app.global::<TorrentBox>().set_scopes(Rc::new(VecModel::from(scopes)).into());
+}
+
+fn refresh_plugins_dialog(app: &AppWindow, manager: &Arc<Manager>) {
+    let plugins = sdm_core::search_plugins::list_plugins(manager.data_dir(), &manager.settings().search);
+    let rows: Vec<PluginRow> = plugins
+        .iter()
+        .map(|p| PluginRow {
+            id: p.id.as_str().into(),
+            name: p.name.as_str().into(),
+            version: p.version.as_str().into(),
+            url: p.url.as_str().into(),
+            kind: p.kind.as_str().into(),
+            enabled: p.enabled,
+        })
+        .collect();
+    app.global::<PluginBox>().set_plugins(Rc::new(VecModel::from(rows)).into());
+    refresh_search_scopes(app, manager);
+}
+
 // ---------- the add box ----------
 
 fn looks_like_link(text: &str) -> bool {
     let t = text.trim();
-    (t.starts_with("http://") || t.starts_with("https://")) && !t.contains(char::is_whitespace)
+    if t.starts_with("magnet:?") {
+        return true;
+    }
+    if (t.starts_with("http://") || t.starts_with("https://")) && !t.contains(char::is_whitespace) {
+        return true;
+    }
+    t.to_ascii_lowercase().ends_with(".torrent") && std::path::Path::new(t).is_file()
 }
 
 /// Sites the video grabber knows by shape. The picker can still force it on.
@@ -910,66 +1051,370 @@ fn looks_like_video(text: &str) -> bool {
 
 fn wire_torrents(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>) {
     let box_ = app.global::<TorrentBox>();
+    let pbox = app.global::<PluginBox>();
     let weak = app.as_weak();
-    // The search results behind the rows, so Get can hand the magnet over.
-    let hits: Arc<Mutex<Vec<sdm_core::torrent::TorrentResult>>> = Arc::new(Mutex::new(Vec::new()));
+
+    let raw_hits: Arc<Mutex<Vec<sdm_core::search_plugins::SearchHit>>> = Arc::new(Mutex::new(Vec::new()));
+    let shown_hits: Arc<Mutex<Vec<sdm_core::search_plugins::SearchHit>>> = Arc::new(Mutex::new(Vec::new()));
+    let search_gen = Arc::new(AtomicU64::new(0));
+
+    let apply_view = {
+        let raw_hits = raw_hits.clone();
+        let shown_hits = shown_hits.clone();
+        let view = view.clone();
+        Rc::new(move |app: &AppWindow| {
+            let t = app.global::<TorrentBox>();
+            let filter = t.get_filter_text().trim().to_ascii_lowercase();
+            let min_seeds = t.get_min_seeds().trim().parse::<i64>().unwrap_or(0);
+            let sort_col = t.get_sort_col();
+            let sort_asc = t.get_sort_asc();
+            let decimal = is_decimal(view.borrow().manager.settings().size_unit);
+
+            let mut list: Vec<sdm_core::search_plugins::SearchHit> = raw_hits
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter(|h| {
+                    if min_seeds > 0 && h.seeders < min_seeds {
+                        return false;
+                    }
+                    if !filter.is_empty()
+                        && !h.name.to_ascii_lowercase().contains(&filter)
+                        && !h.engine.to_ascii_lowercase().contains(&filter)
+                    {
+                        return false;
+                    }
+                    true
+                })
+                .cloned()
+                .collect();
+
+            list.sort_by(|a, b| {
+                let ord = match sort_col {
+                    1 => a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()),
+                    2 => a.size.cmp(&b.size),
+                    3 => a.leechers.cmp(&b.leechers),
+                    4 => a.engine.to_ascii_lowercase().cmp(&b.engine.to_ascii_lowercase()),
+                    5 => a.pub_date.cmp(&b.pub_date),
+                    _ => a.seeders.cmp(&b.seeders).then_with(|| a.size.cmp(&b.size)),
+                };
+                if sort_asc { ord } else { ord.reverse() }
+            });
+
+            let rows: Vec<TorrentHit> = list
+                .iter()
+                .map(|r| TorrentHit {
+                    name: r.name.as_str().into(),
+                    size: if r.size > 0 { fmt::size(r.size as u64, decimal).into() } else { "Unknown".into() },
+                    seeders: if r.seeders >= 0 { r.seeders.to_string().into() } else { "?".into() },
+                    leechers: if r.leechers >= 0 { r.leechers.to_string().into() } else { "?".into() },
+                    site: r.engine.as_str().into(),
+                    date: r.pub_date.as_str().into(),
+                    magnet: r.link.as_str().into(),
+                    desc_link: r.desc_link.as_str().into(),
+                    info_hash: r.info_hash.as_str().into(),
+                })
+                .collect();
+            let total = raw_hits.lock().unwrap_or_else(|e| e.into_inner()).len();
+            let shown = rows.len();
+            *shown_hits.lock().unwrap_or_else(|e| e.into_inner()) = list;
+            t.set_hits(Rc::new(VecModel::from(rows)).into());
+            t.set_result_count(if total == 0 {
+                SharedString::new()
+            } else if shown == total {
+                format!("{shown} results").into()
+            } else {
+                format!("{shown} of {total} results").into()
+            });
+        })
+    };
+
     {
-        let (weak, hits, view) = (weak.clone(), hits.clone(), view.clone());
+        let (weak, raw_hits, view, search_gen, apply_view) = (
+            weak.clone(),
+            raw_hits.clone(),
+            view.clone(),
+            search_gen.clone(),
+            apply_view.clone(),
+        );
         box_.on_search(move || {
             let Some(app) = weak.upgrade() else { return };
             let t = app.global::<TorrentBox>();
+            if t.get_busy() {
+                return;
+            }
             let query = t.get_query().trim().to_string();
             if query.is_empty() {
                 return;
             }
-            let category = match t.get_category() {
-                1 => Some(sdm_core::torrent::TorrentCategory::Software),
-                2 => Some(sdm_core::torrent::TorrentCategory::Audio),
-                3 => Some(sdm_core::torrent::TorrentCategory::Video),
-                4 => Some(sdm_core::torrent::TorrentCategory::Games),
-                5 => Some(sdm_core::torrent::TorrentCategory::Other),
-                _ => None,
+            let cat = match t.get_category() {
+                1 => "games",
+                2 => "movies",
+                3 => "tv",
+                4 => "software",
+                5 => "music",
+                6 => "anime",
+                7 => "books",
+                8 => "pictures",
+                _ => "all",
+            }
+            .to_string();
+            let manager = view.borrow().manager.clone();
+            let data_dir = manager.data_dir().to_path_buf();
+            let search_settings = manager.settings().search.clone();
+            let scope_idx = t.get_scope();
+            let scope = match scope_idx {
+                0 => "enabled".to_string(),
+                1 => "all".to_string(),
+                n => {
+                    let plugins = sdm_core::search_plugins::list_plugins(&data_dir, &search_settings);
+                    plugins
+                        .get((n - 2) as usize)
+                        .map(|p| p.id.clone())
+                        .unwrap_or_else(|| "enabled".into())
+                }
             };
-            let decimal = is_decimal(view.borrow().manager.settings().size_unit);
+            let gen_id = search_gen.fetch_add(1, Ordering::SeqCst) + 1;
             t.set_busy(true);
             t.set_note(SharedString::new());
-            let (weak, hits) = (weak.clone(), hits.clone());
+            t.set_status_summary("Running enabled plugins...".into());
+            raw_hits.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            apply_view(&app);
+
+            let (weak, raw_hits, search_gen) = (weak.clone(), raw_hits.clone(), search_gen.clone());
             tokio::spawn(async move {
-                let result = sdm_core::torrent::search(&query, category, 40).await;
+                let res = sdm_core::search_plugins::search(&data_dir, &search_settings, &query, &cat, &scope).await;
                 let _ = weak.upgrade_in_event_loop(move |app| {
+                    if search_gen.load(Ordering::SeqCst) != gen_id {
+                        return;
+                    }
                     let t = app.global::<TorrentBox>();
                     t.set_busy(false);
-                    match result {
-                        Ok(list) => {
-                            let rows: Vec<TorrentHit> = list
+                    match res {
+                        Ok(resp) => {
+                            let summary: Vec<String> = resp
+                                .statuses
                                 .iter()
-                                .map(|r| TorrentHit {
-                                    name: r.name.clone().into(),
-                                    size: if r.size > 0 { fmt::size(r.size, decimal).into() } else { "size unknown".into() },
-                                    seeders: format!("{} seeds", r.seeders).into(),
-                                    site: r.site.into(),
-                                    magnet: r.magnet.clone().into(),
+                                .take(8)
+                                .map(|s| {
+                                    if s.state == "error" {
+                                        format!("{}: error", s.name)
+                                    } else {
+                                        format!("{}: {}", s.name, s.count)
+                                    }
                                 })
                                 .collect();
-                            let count = rows.len();
-                            *hits.lock().unwrap_or_else(|e| e.into_inner()) = list;
-                            t.set_hits(Rc::new(slint::VecModel::from(rows)).into());
-                            t.set_note(if count == 0 { "Nothing turned up for that search.".into() } else { SharedString::new() });
+                            t.set_status_summary(summary.join("  ·  ").into());
+                            let count = resp.hits.len();
+                            *raw_hits.lock().unwrap_or_else(|e| e.into_inner()) = resp.hits;
+                            t.set_note(if count == 0 {
+                                "Nothing turned up for that search.".into()
+                            } else {
+                                SharedString::new()
+                            });
+                            t.invoke_filter_changed();
                         }
-                        Err(e) => t.set_note(format!("The trackers would not answer: {e}").into()),
+                        Err(e) => {
+                            t.set_status_summary(SharedString::new());
+                            t.set_note(format!("Search failed: {e}").into());
+                        }
                     }
                 });
             });
         });
     }
     {
-        let (weak, view, shared, hits) = (weak.clone(), view.clone(), shared.clone(), hits.clone());
+        let (weak, search_gen) = (weak.clone(), search_gen.clone());
+        box_.on_stop(move || {
+            search_gen.fetch_add(1, Ordering::SeqCst);
+            if let Some(app) = weak.upgrade() {
+                let t = app.global::<TorrentBox>();
+                t.set_busy(false);
+                t.set_status_summary("Search stopped.".into());
+            }
+        });
+    }
+    {
+        let (weak, apply_view) = (weak.clone(), apply_view.clone());
+        box_.on_filter_changed(move || {
+            if let Some(app) = weak.upgrade() {
+                apply_view(&app);
+            }
+        });
+    }
+    {
+        let (weak, apply_view) = (weak.clone(), apply_view.clone());
+        box_.on_sort_by(move |col| {
+            let Some(app) = weak.upgrade() else { return };
+            let t = app.global::<TorrentBox>();
+            if t.get_sort_col() == col {
+                t.set_sort_asc(!t.get_sort_asc());
+            } else {
+                t.set_sort_col(col);
+                t.set_sort_asc(col == 1);
+            }
+            apply_view(&app);
+        });
+    }
+    {
+        let (weak, view, shared, shown_hits) = (weak.clone(), view.clone(), shared.clone(), shown_hits.clone());
         box_.on_download(move |index| {
             let Some(app) = weak.upgrade() else { return };
-            let picked = hits.lock().unwrap_or_else(|e| e.into_inner()).get(index as usize).map(|r| (r.magnet.clone(), r.name.clone()));
-            let Some((magnet, name)) = picked else { return };
-            let req = AddRequest { url: magnet, kind: SourceKind::Torrent, suggested_name: Some(name), ..AddRequest::default() };
-            open_add(&app, &view, &shared, Some(req));
+            let picked = shown_hits
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(index as usize)
+                .cloned();
+            let Some(hit) = picked else { return };
+            if hit.link.starts_with("magnet:?") {
+                let req = AddRequest {
+                    url: hit.link,
+                    kind: SourceKind::Torrent,
+                    suggested_name: Some(hit.name),
+                    ..AddRequest::default()
+                };
+                open_add(&app, &view, &shared, Some(req));
+                return;
+            }
+            let manager = view.borrow().manager.clone();
+            let data_dir = manager.data_dir().to_path_buf();
+            let py = manager.settings().search.python_path.clone();
+            toast(&app, &view, format!("Preparing {}...", hit.name), 0);
+            let shared = shared.clone();
+            tokio::spawn(async move {
+                let res = sdm_core::search_plugins::resolve_download(&data_dir, &py, &hit.engine_id, &hit.link).await;
+                match res {
+                    // The window timer picks these up: the add box for a link, a toast for a miss.
+                    Ok(resolved) => {
+                        let req = AddRequest {
+                            url: resolved,
+                            kind: SourceKind::Torrent,
+                            suggested_name: Some(hit.name),
+                            ..AddRequest::default()
+                        };
+                        if let Ok(mut slot) = shared.browser_add.lock() {
+                            *slot = Some(req);
+                        }
+                    }
+                    Err(e) => {
+                        if let Ok(mut slot) = shared.notice.lock() {
+                            *slot = Some((e.to_string(), 4));
+                        }
+                    }
+                }
+            });
+        });
+    }
+    {
+        let (weak, view, shown_hits) = (weak.clone(), view.clone(), shown_hits.clone());
+        box_.on_copy_link(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            if let Some(hit) = shown_hits.lock().unwrap_or_else(|e| e.into_inner()).get(index as usize) {
+                if set_clipboard(&hit.link) {
+                    toast(&app, &view, "Link copied", 1);
+                }
+            }
+        });
+    }
+    {
+        let shown_hits = shown_hits.clone();
+        box_.on_open_page(move |index| {
+            if let Some(hit) = shown_hits.lock().unwrap_or_else(|e| e.into_inner()).get(index as usize) {
+                if !hit.desc_link.is_empty() {
+                    win::shell_open(&hit.desc_link);
+                }
+            }
+        });
+    }
+    {
+        let (weak, view) = (weak.clone(), view.clone());
+        box_.on_open_plugins(move || {
+            let Some(app) = weak.upgrade() else { return };
+            refresh_plugins_dialog(&app, &view.borrow().manager);
+            let p = app.global::<PluginBox>();
+            p.set_status(SharedString::new());
+            p.set_open(true);
+        });
+    }
+    {
+        let (weak, view) = (weak.clone(), view.clone());
+        pbox.on_toggle(move |index, enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            let manager = view.borrow().manager.clone();
+            let plugins = sdm_core::search_plugins::list_plugins(manager.data_dir(), &manager.settings().search);
+            let Some(p) = plugins.get(index as usize) else { return };
+            let mut s = manager.settings();
+            if enabled {
+                s.search.disabled_plugins.retain(|id| id != &p.id);
+            } else if !s.search.disabled_plugins.iter().any(|id| id == &p.id) {
+                s.search.disabled_plugins.push(p.id.clone());
+            }
+            let _ = manager.update_settings(s);
+            refresh_plugins_dialog(&app, &manager);
+        });
+    }
+    {
+        let (weak, view) = (weak.clone(), view.clone());
+        pbox.on_remove(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let manager = view.borrow().manager.clone();
+            let plugins = sdm_core::search_plugins::list_plugins(manager.data_dir(), &manager.settings().search);
+            let Some(p) = plugins.get(index as usize) else { return };
+            match sdm_core::search_plugins::remove_plugin(manager.data_dir(), &p.id) {
+                Ok(()) => {
+                    refresh_plugins_dialog(&app, &manager);
+                    toast(&app, &view, format!("Removed {}", p.name), 1);
+                }
+                Err(e) => toast(&app, &view, e.to_string(), 4),
+            }
+        });
+    }
+    {
+        let (weak, view) = (weak.clone(), view.clone());
+        pbox.on_install_from_file(move || {
+            let Some(app) = weak.upgrade() else { return };
+            if let Some(path) = rfd::FileDialog::new().add_filter("Python plugin", &["py"]).pick_file() {
+                let manager = view.borrow().manager.clone();
+                match sdm_core::search_plugins::install_plugin_file(manager.data_dir(), &path) {
+                    Ok(info) => {
+                        refresh_plugins_dialog(&app, &manager);
+                        toast(&app, &view, format!("Installed {}", info.name), 1);
+                    }
+                    Err(e) => toast(&app, &view, e.to_string(), 4),
+                }
+            }
+        });
+    }
+    {
+        let (weak, view) = (weak.clone(), view.clone());
+        pbox.on_install_from_url(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let pb = app.global::<PluginBox>();
+            let url = pb.get_install_url().trim().to_string();
+            if url.is_empty() {
+                return;
+            }
+            pb.set_busy(true);
+            pb.set_status("Downloading plugin...".into());
+            let manager = view.borrow().manager.clone();
+            let data_dir = manager.data_dir().to_path_buf();
+            let weak = weak.clone();
+            tokio::spawn(async move {
+                let res = sdm_core::search_plugins::install_plugin_url(&data_dir, &url).await;
+                let manager = manager.clone();
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    let pb = app.global::<PluginBox>();
+                    pb.set_busy(false);
+                    match res {
+                        Ok(info) => {
+                            pb.set_install_url(SharedString::new());
+                            pb.set_status(format!("Installed {}", info.name).into());
+                            refresh_plugins_dialog(&app, &manager);
+                        }
+                        Err(e) => pb.set_status(e.to_string().into()),
+                    }
+                });
+            });
         });
     }
 }
@@ -999,15 +1444,22 @@ fn open_add(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>, req
     add.set_video_quality(quality);
     add.set_mirrors(mirrors_text.into());
     add.set_queue_index(0);
-    add.set_info(SharedString::new());
-    add.set_info_tone(0);
+    add.set_checking(false);
+    add.set_info(if url.starts_with("magnet:?") {
+        "Magnet link ready.".into()
+    } else if url.to_ascii_lowercase().ends_with(".torrent") && std::path::Path::new(&url).is_file() {
+        "Torrent file ready.".into()
+    } else {
+        SharedString::new()
+    });
+    add.set_info_tone(if url.starts_with("magnet:?") || (url.to_ascii_lowercase().ends_with(".torrent") && std::path::Path::new(&url).is_file()) { 1 } else { 0 });
     add.set_can_add(looks_like_link(&url));
     add.set_auth_on(false);
     add.set_user(SharedString::new());
     add.set_pass(SharedString::new());
     add.set_open(true);
     app.invoke_focus_add();
-    if looks_like_link(&url) {
+    if looks_like_link(&url) && !url.starts_with("magnet:?") && !std::path::Path::new(&url).is_file() {
         start_probe(app, view, shared, url, Duration::ZERO);
     }
 }
@@ -1208,6 +1660,55 @@ fn load_prefs(app: &AppWindow, manager: &Arc<Manager>) {
     p.set_tray(s.use_system_tray);
     p.set_start_hidden(s.start_minimized_to_tray);
     p.set_tint(s.window_tint);
+    p.set_tint_text(((s.window_tint * 100.0).round() as u32).to_string().into());
+    p.set_proxy_mode(match &s.proxy {
+        sdm_engine::ProxyConfig::System => 0,
+        sdm_engine::ProxyConfig::Direct => 1,
+        sdm_engine::ProxyConfig::Manual { .. } => 2,
+    });
+    p.set_proxy_url(match &s.proxy {
+        sdm_engine::ProxyConfig::Manual { url } => url.as_str().into(),
+        _ => SharedString::new(),
+    });
+    p.set_user_agent(s.user_agent.as_str().into());
+    p.set_ignore_ssl(s.ignore_ssl_certificates);
+    p.set_temp_suffix(s.temp_suffix.as_str().into());
+    p.set_link_wait_secs(s.link_wait_secs.to_string().into());
+    p.set_extract_archives(s.extract_archives);
+    p.set_delete_archive(s.delete_archive_after_extract);
+    p.set_scan_downloads(s.scan_downloads);
+    p.set_min_free_mb(s.min_free_space_mb.to_string().into());
+    p.set_clear_days(s.clear_finished_after_days.to_string().into());
+    p.set_replace_same(s.replace_same_name);
+    p.set_skip_same(s.skip_already_downloaded);
+    p.set_torrent_save_folder(s.torrent.default_save_path.as_str().into());
+    p.set_torrent_incomplete_on(s.torrent.incomplete_enabled);
+    p.set_torrent_incomplete_folder(s.torrent.incomplete_path.as_str().into());
+    p.set_torrent_port(s.torrent.listen_port.to_string().into());
+    p.set_torrent_seed_on(s.torrent.seed_enabled);
+    p.set_torrent_max_ratio(format!("{:.2}", s.torrent.max_ratio).into());
+    p.set_torrent_max_seed_min(s.torrent.max_seed_minutes.to_string().into());
+    p.set_torrent_up_kb(s.torrent.upload_limit_kbs.to_string().into());
+    p.set_torrent_down_kb(s.torrent.download_limit_kbs.to_string().into());
+    p.set_torrent_meta_secs(s.torrent.metadata_timeout_secs.to_string().into());
+    p.set_search_hide_adult(s.search.hide_adult);
+    p.set_search_min_seeds(s.search.min_seeds.to_string().into());
+    p.set_search_limit(s.search.results_limit.to_string().into());
+    p.set_search_timeout(s.search.search_timeout_secs.to_string().into());
+    p.set_search_prowlarr_url(s.search.prowlarr_url.as_str().into());
+    p.set_search_prowlarr_key(s.search.prowlarr_api_key.as_str().into());
+    p.set_search_jackett_url(s.search.jackett_url.as_str().into());
+    p.set_search_jackett_key(s.search.jackett_api_key.as_str().into());
+    p.set_search_flaresolverr_url(s.search.flaresolverr_url.as_str().into());
+    p.set_search_python(s.search.python_path.as_str().into());
+    p.set_caret_gradient(s.caret_gradient);
+    p.set_caret_top(s.caret_top.as_str().into());
+    p.set_caret_bottom(s.caret_bottom.as_str().into());
+    p.set_caret_width(s.caret_width.to_string().into());
+    p.set_caret_gap(s.caret_gap.to_string().into());
+    p.set_caret_blink(s.caret_blink);
+    p.set_caret_blink_ms(s.caret_blink_ms.to_string().into());
+    apply_caret(app);
     extras::load_prefs(app, &s);
     p.set_helpers_status("Checking...".into());
     {
@@ -1235,6 +1736,39 @@ fn load_prefs(app: &AppWindow, manager: &Arc<Manager>) {
         });
     }
     p.set_dirty(false);
+}
+
+/// "#rrggbb" (the # is optional) as the cleaned text and the colour.
+fn parse_hex(text: &str) -> Option<(String, slint::Color)> {
+    let t = text.trim().trim_start_matches('#');
+    if t.len() != 6 || !t.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let v = u32::from_str_radix(t, 16).ok()?;
+    Some((format!("#{}", t.to_ascii_lowercase()), slint::Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8)))
+}
+
+/// Pushes the caret boxes on the settings page into the look every text box uses.
+/// A box that does not parse yet (half typed) keeps the last good value until it does.
+fn apply_caret(app: &AppWindow) {
+    let (p, c) = (app.global::<Prefs>(), app.global::<CaretLook>());
+    c.set_gradient(p.get_caret_gradient());
+    c.set_blink(p.get_caret_blink());
+    if let Some((_, col)) = parse_hex(&p.get_caret_top()) {
+        c.set_top(col);
+    }
+    if let Some((_, col)) = parse_hex(&p.get_caret_bottom()) {
+        c.set_bottom(col);
+    }
+    if let Ok(n) = parse_num(&p.get_caret_width(), "", 1, 4) {
+        c.set_width(n as f32);
+    }
+    if let Ok(n) = parse_num(&p.get_caret_gap(), "", 2, 4) {
+        c.set_gap(n as f32);
+    }
+    if let Ok(n) = parse_num(&p.get_caret_blink_ms(), "", 400, 3000) {
+        c.set_blink_ms(n as i32);
+    }
 }
 
 fn parse_num(text: &str, what: &str, min: u64, max: u64) -> Result<u64, String> {
@@ -1270,10 +1804,62 @@ fn save_prefs(app: &AppWindow, manager: &Arc<Manager>) -> Result<(), String> {
     s.auto_start_on_boot = p.get_autostart();
     s.use_system_tray = p.get_tray();
     s.start_minimized_to_tray = p.get_start_hidden();
-    s.window_tint = p.get_tint().clamp(0.2, 0.9);
+    let tint_pct = parse_num(&p.get_tint_text(), "Glass tint", 18, 88).unwrap_or((s.window_tint * 100.0).round() as u64);
+    s.window_tint = (tint_pct as f32 / 100.0).clamp(0.18, 0.88);
+    p.set_tint(s.window_tint);
+    s.proxy = match p.get_proxy_mode() {
+        1 => sdm_engine::ProxyConfig::Direct,
+        2 => sdm_engine::ProxyConfig::Manual { url: p.get_proxy_url().trim().to_string() },
+        _ => sdm_engine::ProxyConfig::System,
+    };
+    s.user_agent = p.get_user_agent().trim().to_string();
+    s.ignore_ssl_certificates = p.get_ignore_ssl();
+    let suffix = p.get_temp_suffix().trim().to_string();
+    if !suffix.is_empty() {
+        s.temp_suffix = suffix;
+    }
+    s.link_wait_secs = parse_num(&p.get_link_wait_secs(), "Fresh-link wait", 0, 3600)?;
+    s.extract_archives = p.get_extract_archives();
+    s.delete_archive_after_extract = p.get_delete_archive();
+    s.scan_downloads = p.get_scan_downloads();
+    s.min_free_space_mb = parse_num(&p.get_min_free_mb(), "Minimum free disk space", 0, 1_000_000)?;
+    s.clear_finished_after_days = parse_num(&p.get_clear_days(), "Clear finished days", 0, 3650)? as u32;
+    s.replace_same_name = p.get_replace_same();
+    s.skip_already_downloaded = p.get_skip_same();
+    s.torrent.default_save_path = p.get_torrent_save_folder().trim().to_string();
+    s.torrent.incomplete_enabled = p.get_torrent_incomplete_on();
+    s.torrent.incomplete_path = p.get_torrent_incomplete_folder().trim().to_string();
+    s.torrent.listen_port = parse_num(&p.get_torrent_port(), "Torrent port", 0, 65535)? as u16;
+    s.torrent.seed_enabled = p.get_torrent_seed_on();
+    s.torrent.max_ratio = p.get_torrent_max_ratio().trim().parse::<f32>().unwrap_or(0.0).clamp(0.0, 100.0);
+    s.torrent.max_seed_minutes = parse_num(&p.get_torrent_max_seed_min(), "Max seed minutes", 0, 100_000).unwrap_or(0) as u32;
+    s.torrent.upload_limit_kbs = parse_num(&p.get_torrent_up_kb(), "Torrent upload limit", 0, 10_000_000)?;
+    s.torrent.download_limit_kbs = parse_num(&p.get_torrent_down_kb(), "Torrent download limit", 0, 10_000_000)?;
+    s.torrent.metadata_timeout_secs = parse_num(&p.get_torrent_meta_secs(), "Metadata wait", 15, 600).unwrap_or(120);
+    s.search.hide_adult = p.get_search_hide_adult();
+    s.search.min_seeds = parse_num(&p.get_search_min_seeds(), "Minimum seeds", 0, 100_000).unwrap_or(0) as u32;
+    s.search.results_limit = parse_num(&p.get_search_limit(), "Results limit", 10, 2000)? as usize;
+    s.search.search_timeout_secs = parse_num(&p.get_search_timeout(), "Search timeout", 10, 600)?;
+    s.search.prowlarr_url = p.get_search_prowlarr_url().trim().to_string();
+    s.search.prowlarr_api_key = p.get_search_prowlarr_key().trim().to_string();
+    s.search.jackett_url = p.get_search_jackett_url().trim().to_string();
+    s.search.jackett_api_key = p.get_search_jackett_key().trim().to_string();
+    s.search.flaresolverr_url = p.get_search_flaresolverr_url().trim().to_string();
+    s.search.python_path = p.get_search_python().trim().to_string();
+    let new_tint = s.window_tint;
+    s.caret_gradient = p.get_caret_gradient();
+    s.caret_top = parse_hex(&p.get_caret_top()).ok_or("The caret top colour must look like #89b4fa")?.0;
+    s.caret_bottom = parse_hex(&p.get_caret_bottom()).ok_or("The caret bottom colour must look like #cba6f7")?.0;
+    s.caret_width = parse_num(&p.get_caret_width(), "The caret width", 1, 4)? as u32;
+    s.caret_gap = parse_num(&p.get_caret_gap(), "The caret gap", 2, 4)? as u32;
+    s.caret_blink = p.get_caret_blink();
+    s.caret_blink_ms = parse_num(&p.get_caret_blink_ms(), "The caret fade speed", 400, 3000)? as u32;
     extras::save_prefs(app, &mut s)?;
     let autostart = s.auto_start_on_boot;
     manager.update_settings(s).map_err(|e| format!("Could not save: {e}"))?;
+    if let Some(hwnd) = win::hwnd_of(app.window()) {
+        win::set_glass_tint(hwnd, new_tint);
+    }
     if autostart != was_autostart {
         win::set_autostart(autostart).map_err(|e| format!("Saved, but starting with Windows could not be set: {e}"))?;
     }
@@ -1287,8 +1873,25 @@ fn wire_prefs(app: &AppWindow, view: &Rc<RefCell<View>>) {
         let weak = weak.clone();
         prefs.on_changed(move || {
             if let Some(app) = weak.upgrade() {
+                apply_caret(&app);
                 app.global::<Prefs>().set_dirty(true);
             }
+        });
+    }
+    {
+        let weak = weak.clone();
+        prefs.on_caret_reset(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let (p, d) = (app.global::<Prefs>(), sdm_core::settings::Settings::default());
+            p.set_caret_gradient(d.caret_gradient);
+            p.set_caret_top(d.caret_top.as_str().into());
+            p.set_caret_bottom(d.caret_bottom.as_str().into());
+            p.set_caret_width(d.caret_width.to_string().into());
+            p.set_caret_gap(d.caret_gap.to_string().into());
+            p.set_caret_blink(d.caret_blink);
+            p.set_caret_blink_ms(d.caret_blink_ms.to_string().into());
+            apply_caret(&app);
+            p.set_dirty(true);
         });
     }
     {
@@ -1303,6 +1906,25 @@ fn wire_prefs(app: &AppWindow, view: &Rc<RefCell<View>>) {
                 }
                 Err(e) => toast(&app, &view, e, 4),
             }
+        });
+    }
+    {
+        let (weak, view) = (weak.clone(), view.clone());
+        prefs.on_reset_all_defaults(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let manager = view.borrow().manager.clone();
+            let mut def = sdm_core::settings::Settings::default();
+            // Keep existing API key and Prowlarr/Jackett keys so user doesn't lose connections
+            let cur = manager.settings();
+            def.api_key = cur.api_key;
+            def.search.prowlarr_api_key = cur.search.prowlarr_api_key;
+            def.search.jackett_api_key = cur.search.jackett_api_key;
+            let _ = manager.update_settings(def);
+            load_prefs(&app, &manager);
+            if let Some(hwnd) = win::hwnd_of(app.window()) {
+                win::set_glass_tint(hwnd, manager.settings().window_tint);
+            }
+            toast(&app, &view, "Settings reset to defaults", 1);
         });
     }
     {

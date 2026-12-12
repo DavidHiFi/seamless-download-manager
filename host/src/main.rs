@@ -165,6 +165,7 @@ fn main() {
     let arg = std::env::args().nth(1);
     let result = match arg.as_deref() {
         Some("--install") => install::install(),
+        Some("--magnet") => install::register_magnet_handler(),
         Some("--uninstall") => install::uninstall(),
         _ => run_host(),
     };

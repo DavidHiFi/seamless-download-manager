@@ -1,4 +1,5 @@
 import { Mocha, Glyph } from "theme.slint";
+import { CaretLook, CaretInput } from "caret.slint";
 
 // The 2px gradient ring drawn over a box's resting edge, faded in so nothing jumps.
 export component HoverEdge inherits Rectangle {
@@ -10,21 +11,29 @@ export component HoverEdge inherits Rectangle {
     animate opacity { duration: Mocha.fast; easing: ease-out; }
 }
 
-// The press twin of HoverEdge: same ring, solid blue, drawn under it while the button is held.
+// The press twin of HoverEdge: same ring, solid mauve, drawn while held.
 export component PressEdge inherits Rectangle {
     in property <bool> lit;
     border-width: 2px;
-    border-color: Mocha.blue;
+    border-color: Mocha.mauve;
     background: transparent;
     opacity: lit ? 1 : 0;
     animate opacity { duration: Mocha.fast; easing: ease-out; }
 }
 
 export component Card inherits Rectangle {
+    in property <bool> interactive: false;
     background: Mocha.card;
     border-radius: Mocha.r-card;
     border-width: 2px;
     border-color: Mocha.edge;
+    ta := TouchArea {
+        enabled: root.interactive;
+    }
+    HoverEdge {
+        border-radius: root.border-radius;
+        lit: root.interactive && ta.has-hover;
+    }
 }
 
 export component Button inherits Rectangle {
@@ -46,20 +55,21 @@ export component Button inherits Rectangle {
     border-radius: Mocha.r-box;
     border-width: 2px;
     border-color: !enabled ? Mocha.edge
-        : ta.pressed ? Mocha.hover-edge
-        : primary ? Mocha.blue.with-alpha(0.55)
         : danger && ta.has-hover ? Mocha.red
+        : primary ? Mocha.blue.with-alpha(0.75)
         : Mocha.edge;
-    background: !enabled ? Mocha.surface0.with-alpha(0.30)
-        : primary ? Mocha.blue.with-alpha(0.20)
-        : danger ? Mocha.surface0.with-alpha(0.38)
-        : Mocha.surface0.with-alpha(0.38);
+    background: Mocha.base.with-alpha(0.72);
     opacity: enabled ? 1 : 0.4;
     animate border-color { duration: Mocha.fast; easing: ease-out; }
 
     HoverEdge {
         border-radius: root.border-radius;
-        lit: ta.has-hover && root.enabled && !root.danger;
+        lit: ta.has-hover && !ta.pressed && root.enabled && !root.danger;
+    }
+
+    PressEdge {
+        border-radius: root.border-radius;
+        lit: ta.pressed && root.enabled && !root.danger;
     }
 
     HorizontalLayout {
@@ -103,14 +113,13 @@ export component Switch inherits Rectangle {
     border-radius: 12px;
     border-width: 2px;
     // Rest fill stays put; state shows on the 2px edge and the knob.
-    border-color: ta.pressed || checked ? Mocha.blue : ta.has-hover && enabled ? Mocha.hover-edge : Mocha.edge;
-    background: checked ? Mocha.blue.with-alpha(0.85) : Mocha.surface0.with-alpha(0.6);
+    border-color: Mocha.edge;
+    background: checked ? Mocha.switch-grad : Mocha.field;
     opacity: enabled ? 1 : 0.4;
-    animate border-color { duration: Mocha.fast; easing: ease-out; }
 
     HoverEdge {
         border-radius: root.border-radius;
-        lit: ta.has-hover && root.enabled && !root.checked;
+        lit: ta.has-hover && root.enabled;
     }
 
     Rectangle {
@@ -144,8 +153,8 @@ export component Field inherits Rectangle {
     callback accepted(string);
     callback edited(string);
 
-    public function take-focus() { input.focus(); }
-    public function select-all() { input.select-all(); }
+    public function take-focus() { input.focus-input(); }
+    public function select-all() { input.select-all-text(); }
 
     min-height: 34px;
     min-width: 80px;
@@ -153,12 +162,12 @@ export component Field inherits Rectangle {
     border-radius: Mocha.r-box;
     border-width: 2px;
     border-color: Mocha.edge;
-    background: Mocha.crust.with-alpha(0.40);
+    background: Mocha.field;
     opacity: enabled ? 1 : 0.4;
 
     hover := TouchArea {
         mouse-cursor: MouseCursor.text;
-        clicked => { input.focus(); }
+        clicked => { input.focus-input(); }
     }
 
     HoverEdge {
@@ -166,21 +175,11 @@ export component Field inherits Rectangle {
         lit: (hover.has-hover || input.has-focus) && root.enabled;
     }
 
-    Rectangle {
-        x: 2px;
-        y: 2px;
-        width: parent.width - 4px;
-        height: parent.height - 4px;
-        border-radius: root.border-radius - 2px;
-        border-width: 1px;
-        border-color: Mocha.blue.with-alpha(0.75);
-        visible: input.has-focus;
-    }
-
     HorizontalLayout {
-        padding-left: 11px;
+        // The text starts where it always did: the caret and its gap use the old padding.
+        padding-left: root.icon == "" ? max(2px, 11px - CaretLook.lead) : 11px;
         padding-right: 11px;
-        spacing: 8px;
+        spacing: max(2px, 8px - CaretLook.lead);
         if root.icon != "": Text {
             text: root.icon;
             width: 16px;
@@ -189,45 +188,19 @@ export component Field inherits Rectangle {
             horizontal-alignment: center;
             font-size: 13px;
         }
-        Rectangle {
+        input := CaretInput {
             horizontal-stretch: 1;
-            // Long text scrolls inside the box and follows the cursor instead of spilling out.
-            clip: true;
-            Text {
-                x: 0;
-                width: parent.width;
-                height: parent.height;
-                text: root.placeholder;
-                color: Mocha.overlay0;
-                font-size: Mocha.fs-body;
-                vertical-alignment: center;
-                overflow: elide;
-                visible: root.text == "";
-            }
-            input := TextInput {
-                property <length> scroll-x;
-                x: min(0px, max(parent.width - self.width - 2px, self.scroll-x));
-                width: max(parent.width - 2px, self.preferred-width);
-                height: parent.height;
-                cursor-position-changed(pos) => {
-                    if pos.x + self.scroll-x < 0px {
-                        self.scroll-x = -pos.x;
-                    } else if pos.x + self.scroll-x > parent.width - 4px {
-                        self.scroll-x = parent.width - 4px - pos.x;
-                    }
-                }
-                text <=> root.text;
-                enabled: root.enabled;
-                single-line: true;
-                input-type: root.secret ? InputType.password : InputType.text;
-                color: Mocha.text;
-                font-size: Mocha.fs-body;
-                vertical-alignment: center;
-                selection-background-color: Mocha.blue.with-alpha(0.35);
-                selection-foreground-color: Mocha.text;
-                accepted => { root.accepted(self.text); }
-                edited => { root.edited(self.text); }
-            }
+            text <=> root.text;
+            placeholder: root.placeholder;
+            enabled: root.enabled;
+            secret: root.secret;
+            font-size: Mocha.fs-body;
+            text-color: Mocha.text;
+            placeholder-color: Mocha.overlay0;
+            selection-background: Mocha.blue.with-alpha(0.35);
+            selection-foreground: Mocha.text;
+            accepted(t) => { root.accepted(t); }
+            edited(t) => { root.edited(t); }
         }
     }
 }
@@ -241,10 +214,21 @@ export component MenuRow inherits Rectangle {
     callback clicked();
 
     height: 32px;
-    border-radius: 6px;
-    background: !enabled ? transparent : ta.pressed ? Mocha.mauve.with-alpha(0.25) : ta.has-hover || current ? Mocha.surface0 : transparent;
+    border-radius: 10px;
+    border-width: 2px;
+    border-color: current ? Mocha.lavender : transparent;
+    background: transparent;
     opacity: enabled ? 1 : 0.4;
-    animate background { duration: 120ms; easing: ease-out; }
+
+    HoverEdge {
+        border-radius: root.border-radius;
+        lit: ta.has-hover && !ta.pressed && root.enabled;
+    }
+
+    PressEdge {
+        border-radius: root.border-radius;
+        lit: ta.pressed && root.enabled;
+    }
 
     HorizontalLayout {
         padding-left: 10px;
@@ -298,14 +282,18 @@ export component Dropdown inherits Rectangle {
     horizontal-stretch: 0;
     border-radius: Mocha.r-box;
     border-width: 2px;
-    border-color: ta.pressed ? Mocha.hover-edge : Mocha.edge;
-    background: Mocha.surface0.with-alpha(0.38);
+    border-color: Mocha.edge;
+    background: Mocha.field;
     opacity: enabled ? 1 : 0.4;
-    animate border-color { duration: Mocha.fast; easing: ease-out; }
 
     HoverEdge {
         border-radius: root.border-radius;
-        lit: ta.has-hover && root.enabled;
+        lit: ta.has-hover && !ta.pressed && root.enabled;
+    }
+
+    PressEdge {
+        border-radius: root.border-radius;
+        lit: ta.pressed && root.enabled;
     }
 
     HorizontalLayout {
@@ -402,17 +390,18 @@ export component ScrollThumb inherits Rectangle {
     property <length> thumb-h: max(36px, visible-height * min(1, visible-height / max(1px, viewport-height)));
     property <length> start;
 
-    width: 10px;
+    width: 8px;
     visible: range > 0px;
 
     thumb := Rectangle {
-        x: 2px;
-        width: ta.has-hover || ta.pressed ? 7px : 5px;
+        x: 1px;
+        width: ta.has-hover || ta.pressed ? 6px : 4px;
         height: root.thumb-h;
         y: root.range > 0 ? (-root.viewport-y / root.range) * (root.height - root.thumb-h) : 0;
         border-radius: 4px;
-        background: ta.pressed ? Mocha.mauve : ta.has-hover ? Mocha.blue : Mocha.surface2.with-alpha(0.8);
-        animate background, width { duration: Mocha.fast; easing: ease-out; }
+        background: Mocha.thumb-grad;
+        opacity: ta.has-hover || ta.pressed ? 1.0 : 0.78;
+        animate opacity, width { duration: Mocha.fast; easing: ease-out; }
 
         ta := TouchArea {
             mouse-cursor: default;

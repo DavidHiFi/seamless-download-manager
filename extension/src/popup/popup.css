@@ -1,15 +1,50 @@
-body { width: 340px; padding: 12px; display: grid; gap: 12px; }
+html, body {
+  width: 344px;
+  overflow: hidden;
+}
 
-.head { display: flex; align-items: center; gap: 12px; padding: 4px 4px 0; }
-.head img { border-radius: 8px; }
-.who { display: grid; gap: 4px; justify-items: start; min-width: 0; }
-.who h1 { font-size: 14px; font-weight: 600; white-space: nowrap; }
+body {
+  padding: 12px;
+  display: grid;
+  gap: 12px;
+}
 
-.note { padding: 0 4px; }
+.head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 2px 0;
+}
+.head img {
+  border-radius: 8px;
+  flex: none;
+}
+.who {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  min-width: 0;
+}
+.who h1 {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 
-.list { display: grid; gap: 8px; }
-.item { padding: 12px 14px; }
+.note { padding: 0 2px; }
+
+.list {
+  display: grid;
+  gap: 8px;
+}
+.item {
+  padding: 10px 14px;
+}
 .item .label { font-size: 14px; }
 
-.foot { display: grid; }
-.foot .btn { width: 100%; }
+.foot {
+  display: block;
+}
+.foot .btn {
+  width: 100%;
+}

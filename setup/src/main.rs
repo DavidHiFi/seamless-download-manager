@@ -212,6 +212,9 @@ fn install(c: Choices, report: Report) -> Result<()> {
     report("Connecting your browsers", 0.55);
     if c.browsers {
         sys::run_hidden(&host, &["--install"]).context("could not connect the browsers")?;
+    } else {
+        // Magnet links are the app's own torrent client, not a browser feature.
+        sys::run_hidden(&host, &["--magnet"]).context("could not register magnet links")?;
     }
 
     report("Adding shortcuts", 0.7);

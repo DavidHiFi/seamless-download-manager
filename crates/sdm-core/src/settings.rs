@@ -51,6 +51,168 @@ impl PerHostRule {
     }
 }
 
+/// A user-added Torznab search site (e.g., custom Jackett/Prowlarr or tracker endpoint).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CustomSearchSite {
+    pub name: String,
+    pub url: String,
+    pub api_key: String,
+    pub enabled: bool,
+}
+
+impl fmt::Debug for CustomSearchSite {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CustomSearchSite")
+            .field("name", &self.name)
+            .field("url", &self.url)
+            .field("enabled", &self.enabled)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Torrent client settings, matching qBittorrent's core behaviour.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TorrentSettings {
+    /// Default save folder for torrents. Empty uses `default_download_folder`.
+    pub default_save_path: String,
+    /// Download into an incomplete folder first, then move when complete.
+    pub incomplete_enabled: bool,
+    pub incomplete_path: String,
+    /// Incoming listening port (0 = automatic).
+    pub listen_port: u16,
+    /// Keep seeding after the torrent finishes.
+    pub seed_enabled: bool,
+    /// Stop/remove when upload ratio reaches this value (0.0 = stop immediately when done).
+    pub max_ratio: f32,
+    /// Stop/remove after seeding this many minutes (0 = no time limit).
+    pub max_seed_minutes: u32,
+    /// When the seeding limit is hit, remove from the active session (files always stay).
+    pub remove_on_limit: bool,
+    /// Global torrent upload speed limit in KB/s (0 = unlimited).
+    pub upload_limit_kbs: u64,
+    /// Global torrent download speed limit in KB/s (0 = unlimited).
+    pub download_limit_kbs: u64,
+    /// Seconds to wait for magnet metadata before retrying/failing.
+    pub metadata_timeout_secs: u64,
+    /// Download pieces in order by default.
+    pub sequential_default: bool,
+    /// Optional Discord webhook URL notified when a torrent is added.
+    pub discord_webhook: String,
+    /// Poll RSS feeds automatically in the background.
+    pub rss_enabled: bool,
+    /// Minutes between RSS feed checks.
+    pub rss_poll_minutes: u32,
+}
+
+impl Default for TorrentSettings {
+    fn default() -> Self {
+        Self {
+            default_save_path: String::new(),
+            incomplete_enabled: false,
+            incomplete_path: String::new(),
+            listen_port: 7776,
+            seed_enabled: false,
+            max_ratio: 0.0,
+            max_seed_minutes: 0,
+            remove_on_limit: true,
+            upload_limit_kbs: 0,
+            download_limit_kbs: 0,
+            metadata_timeout_secs: 120,
+            sequential_default: false,
+            discord_webhook: String::new(),
+            rss_enabled: false,
+            rss_poll_minutes: 15,
+        }
+    }
+}
+
+impl fmt::Debug for TorrentSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TorrentSettings")
+            .field("listen_port", &self.listen_port)
+            .field("seed_enabled", &self.seed_enabled)
+            .field("max_ratio", &self.max_ratio)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Search tab and plugin settings (nova3 Python plugins + native Prowlarr/Jackett).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchSettings {
+    /// Plugin names switched off by the user.
+    pub disabled_plugins: Vec<String>,
+    /// Default category ("all", "anime", "books", "games", "movies", "music", "pictures", "software", "tv").
+    pub default_category: String,
+    /// Maximum results kept per search tab.
+    pub results_limit: usize,
+    /// Per-plugin timeout in seconds.
+    pub site_timeout_secs: u64,
+    /// Overall search timeout in seconds.
+    pub search_timeout_secs: u64,
+    /// Filter out adult-named results.
+    pub hide_adult: bool,
+    /// Default minimum seeders filter (0 = show all).
+    pub min_seeds: u32,
+    /// Remember open search tabs and query history between restarts.
+    pub remember_tabs: bool,
+    /// How many past search queries to keep (0 to 99).
+    pub history_limit: usize,
+    /// Path to python.exe for nova3 plugins. Empty = auto-detect or managed embeddable Python.
+    pub python_path: String,
+    /// Path to full pythonw.exe for Vimm's Cloudflare session helper.
+    pub vimm_helper_python: String,
+    /// Native Prowlarr server address.
+    pub prowlarr_url: String,
+    /// Native Prowlarr API key (never logged).
+    pub prowlarr_api_key: String,
+    /// Native Jackett server address.
+    pub jackett_url: String,
+    /// Native Jackett API key (never logged).
+    pub jackett_api_key: String,
+    /// FlareSolverr address used by repack plugins.
+    pub flaresolverr_url: String,
+    /// Extra custom Torznab search sites.
+    pub custom_sites: Vec<CustomSearchSite>,
+}
+
+impl Default for SearchSettings {
+    fn default() -> Self {
+        Self {
+            disabled_plugins: vec!["bitsearch".into()],
+            default_category: "all".into(),
+            results_limit: 200,
+            site_timeout_secs: 20,
+            search_timeout_secs: 60,
+            hide_adult: true,
+            min_seeds: 0,
+            remember_tabs: true,
+            history_limit: 50,
+            python_path: String::new(),
+            vimm_helper_python: String::new(),
+            prowlarr_url: "http://127.0.0.1:9696".into(),
+            prowlarr_api_key: String::new(),
+            jackett_url: "http://127.0.0.1:9117".into(),
+            jackett_api_key: String::new(),
+            flaresolverr_url: String::new(),
+            custom_sites: Vec::new(),
+        }
+    }
+}
+
+impl fmt::Debug for SearchSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SearchSettings")
+            .field("default_category", &self.default_category)
+            .field("results_limit", &self.results_limit)
+            .field("prowlarr_url", &self.prowlarr_url)
+            .field("jackett_url", &self.jackett_url)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -122,6 +284,27 @@ pub struct Settings {
     pub link_wait_secs: u64,
     /// Where the main window was, in physical pixels, so it reopens where it was.
     pub window: Option<WindowRect>,
+    /// The left sidebar is open, and how wide it was dragged.
+    pub sidebar_open: bool,
+    pub sidebar_width: u32,
+    /// The typing caret: blue to mauve instead of one colour.
+    pub caret_gradient: bool,
+    /// Top colour of the caret, as #rrggbb.
+    pub caret_top: String,
+    /// Bottom colour of the caret, as #rrggbb.
+    pub caret_bottom: String,
+    /// Caret width in pixels, 1 to 4.
+    pub caret_width: u32,
+    /// Space between the caret and the letter beside it, in pixels, 2 to 4.
+    pub caret_gap: u32,
+    /// The caret fades in and out.
+    pub caret_blink: bool,
+    /// One full fade, in milliseconds, 400 to 3000.
+    pub caret_blink_ms: u32,
+    /// Torrent engine settings (seeding, ports, limits, incomplete folder, RSS).
+    pub torrent: TorrentSettings,
+    /// Torrent & plugin search settings (nova3 Python plugins, Prowlarr, Jackett).
+    pub search: SearchSettings,
 }
 
 /// Physical pixel rect of the main window, saved on close and applied at start.
@@ -196,6 +379,17 @@ impl Default for Settings {
             wait_for_fresh_links: true,
             link_wait_secs: 300,
             window: None,
+            sidebar_open: true,
+            sidebar_width: 236,
+            caret_gradient: true,
+            caret_top: "#89b4fa".into(),
+            caret_bottom: "#cba6f7".into(),
+            caret_width: 2,
+            caret_gap: 3,
+            caret_blink: true,
+            caret_blink_ms: 1150,
+            torrent: TorrentSettings::default(),
+            search: SearchSettings::default(),
         }
     }
 }
@@ -226,7 +420,15 @@ impl Settings {
     pub fn load(path: &Path) -> Result<Settings> {
         let mut settings = match fs::read_to_string(path) {
             Ok(text) if !text.trim().is_empty() => {
-                serde_json::from_str(text.trim_start_matches('\u{feff}')).with_context(|| "settings.json is not valid")?
+                match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
+                    Ok(parsed) => parsed,
+                    Err(e) => {
+                        tracing::warn!("settings.json is corrupt ({e}); backing up and falling back to defaults");
+                        let backup = path.with_extension("json.corrupt");
+                        let _ = fs::copy(path, &backup);
+                        Settings::default()
+                    }
+                }
             }
             Ok(_) => Settings::default(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
