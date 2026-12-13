@@ -1680,7 +1680,7 @@ component ColGrip inherits Rectangle {
     in property <length> reset-to: 84px;
     width: 1px;
     vertical-stretch: 1;
-    background: Mocha.surface0.with-alpha(0.8);
+    background: (g.has-hover || g.pressed) ? Mocha.overlay1.with-alpha(0.9) : Mocha.surface0.with-alpha(0.8);
     property <length> start-w;
     property <length> press-at;
     g := TouchArea {
@@ -1690,7 +1690,7 @@ component ColGrip inherits Rectangle {
         mouse-cursor: col-resize;
         double-clicked => { root.target = root.reset-to; }
         pointer-event(e) => {
-            if e.kind == PointerEventKind.down {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                 root.start-w = root.target;
                 root.press-at = self.absolute-position.x + self.mouse-x;
             }
@@ -1728,8 +1728,8 @@ component TorrentsPage inherits Rectangle {
 
     // Right-click any column name to hide or show columns, or put them back to their sizes.
     col-menu := PopupWindow {
-        x: root.menu-x;
-        y: root.menu-y;
+        x: clamp(root.menu-x, 8px, max(8px, root.width - 208px));
+        y: clamp(root.menu-y, 8px, max(8px, root.height - 190px));
         width: 200px;
         MenuPanel {
             VerticalLayout {
@@ -1833,8 +1833,10 @@ component TorrentsPage inherits Rectangle {
         HorizontalLayout {
             height: 30px;
             padding-left: 18px;
-            padding-right: 118px;
+            padding-right: 154.5px;
             // 4.5 + 1px grip + 4.5 = the rows' 10px gap, so columns line up under their cells.
+            // 154.5 (was 118): reserves the trailing copy/Get buttons, so the last
+            // header column ends where row values end in every row, on whole pixels.
             spacing: 4.5px;
             TouchArea {
                 horizontal-stretch: 1;
