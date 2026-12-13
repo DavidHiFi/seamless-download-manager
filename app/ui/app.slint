@@ -1761,24 +1761,39 @@ component TorrentsPage inherits Rectangle {
             Dropdown {
                 options: TorrentBox.scopes;
                 current <=> TorrentBox.scope;
-                min-width: 156px;
+                min-width: root.width < 900px ? 120px : 156px;
             }
-            if !TorrentBox.busy: Button { text: "Search"; icon: Glyph.search; primary: true; enabled: TorrentBox.query != ""; clicked => { TorrentBox.search(); } }
-            if TorrentBox.busy: Button { text: "Stop"; icon: Glyph.stop; danger: true; clicked => { TorrentBox.stop(); } }
-            Button { text: "Plugins"; icon: Glyph.cog; clicked => { TorrentBox.open-plugins(); } }
+            if !TorrentBox.busy: Button { text: "Search"; icon: Glyph.search; primary: true; compact: root.width < 900px; enabled: TorrentBox.query != ""; clicked => { TorrentBox.search(); } }
+            if TorrentBox.busy: Button { text: "Stop"; icon: Glyph.stop; danger: true; compact: root.width < 900px; clicked => { TorrentBox.stop(); } }
+            Button { text: "Plugins"; icon: Glyph.cog; compact: root.width < 900px; clicked => { TorrentBox.open-plugins(); } }
         }
-        HorizontalLayout {
+        VerticalLayout {
             padding-left: 12px;
             padding-right: 12px;
             padding-bottom: 6px;
             spacing: 6px;
-            alignment: start;
-            for kind[i] in root.kinds: KindChip {
-                text: kind;
-                current: TorrentBox.category == i;
-                picked => {
-                    TorrentBox.category = i;
-                    if !TorrentBox.busy && TorrentBox.query != "" { TorrentBox.search(); }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for kind[i] in root.kinds: if i < 5: KindChip {
+                    text: kind;
+                    current: TorrentBox.category == i;
+                    picked => {
+                        TorrentBox.category = i;
+                        if !TorrentBox.busy && TorrentBox.query != "" { TorrentBox.search(); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for kind[i] in root.kinds: if i >= 5: KindChip {
+                    text: kind;
+                    current: TorrentBox.category == i;
+                    picked => {
+                        TorrentBox.category = i;
+                        if !TorrentBox.busy && TorrentBox.query != "" { TorrentBox.search(); }
+                    }
                 }
             }
         }
@@ -1885,7 +1900,7 @@ component TorrentsPage inherits Rectangle {
                 viewport-height: flick.content-height;
                 visible-height: flick.height;
             }
-            if TorrentBox.hits.length == 0 && TorrentBox.note == "" && !TorrentBox.busy: VerticalLayout {
+            if TorrentBox.hits.length == 0 && TorrentBox.note == "" && !TorrentBox.busy && TorrentBox.result-count == "": VerticalLayout {
                 alignment: center;
                 spacing: 10px;
                 padding: 24px;
@@ -1908,6 +1923,12 @@ component TorrentsPage inherits Rectangle {
                 spacing: 8px;
                 padding: 24px;
                 Text { text: TorrentBox.note; font-size: Mocha.fs-body; color: Mocha.subtext0; horizontal-alignment: center; wrap: word-wrap; }
+            }
+            if !TorrentBox.busy && TorrentBox.hits.length == 0 && TorrentBox.note == "" && TorrentBox.result-count != "": VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                padding: 24px;
+                Text { text: "No results match your filter."; font-size: Mocha.fs-body; color: Mocha.subtext0; horizontal-alignment: center; wrap: word-wrap; }
             }
         }
     }
