@@ -160,7 +160,6 @@ export global Prefs {
     callback connection-check();
     // Settings category tab: 0 All, 1 Downloads, 2 Torrents & Search, 3 Speed & Network, 4 Files & Cleanup, 5 Browser & Look
     in-out property <int> tab;
-    // Previously missing core settings
     in-out property <string> tint-text;
     in-out property <int> proxy-mode;
     in-out property <string> proxy-url;
@@ -175,7 +174,6 @@ export global Prefs {
     in-out property <string> clear-days;
     in-out property <bool> replace-same;
     in-out property <bool> skip-same;
-    // Torrent settings
     in-out property <string> torrent-save-folder;
     in-out property <bool> torrent-incomplete-on;
     in-out property <string> torrent-incomplete-folder;
@@ -186,7 +184,6 @@ export global Prefs {
     in-out property <string> torrent-up-kb;
     in-out property <string> torrent-down-kb;
     in-out property <string> torrent-meta-secs;
-    // Search & plugin settings
     in-out property <bool> search-hide-adult;
     in-out property <string> search-min-seeds;
     in-out property <string> search-limit;
@@ -324,7 +321,6 @@ export struct PluginRow {
     enabled: bool,
 }
 
-// Search tab state: query, filters, sorting, plugins, and results.
 export global TorrentBox {
     in-out property <string> query;
     in-out property <string> filter-text;
@@ -1386,7 +1382,7 @@ component SettingsPage inherits Rectangle {
                         }
                         SettingRow {
                             title: "Glass tint strength (18 to 88%)";
-                            hint: "Applies seamlessly across title bar and window.";
+                            hint: "Applies to the title bar and the window.";
                             NumberField { text <=> Prefs.tint-text; }
                         }
                         SettingRow {
@@ -1753,7 +1749,7 @@ component TorrentsPage inherits Rectangle {
             Button { text: ""; icon: Glyph.up; compact: true; enabled: Ui.can-back; tip: "Back"; clicked => { Ui.go-back(); } }
             Field {
                 icon: Glyph.search;
-                placeholder: "Search all enabled plugins (Prowlarr, Vimm's Lair, Jackett, trackers)...";
+                placeholder: "Search all enabled plugins...";
                 text <=> TorrentBox.query;
                 horizontal-stretch: 1;
                 accepted(t) => { if !TorrentBox.busy { TorrentBox.search(); } }
@@ -1891,7 +1887,7 @@ component TorrentsPage inherits Rectangle {
                 padding: 24px;
                 Text { text: Glyph.magnet; font-size: 30px; color: Mocha.surface2; horizontal-alignment: center; }
                 Text { text: "Search across every plugin"; font-size: 16px; color: Mocha.text; horizontal-alignment: center; }
-                Text { text: "Searches every plugin and indexer you have on: Prowlarr, Jackett, Vimm's Lair, public trackers and more. Double-click any result or press Get to start downloading."; font-size: Mocha.fs-body; color: Mocha.subtext0; horizontal-alignment: center; wrap: word-wrap; }
+                Text { text: "Searches every plugin and indexer you have on. Double-click any result or press Get to start downloading."; font-size: Mocha.fs-body; color: Mocha.subtext0; horizontal-alignment: center; wrap: word-wrap; }
                 HorizontalLayout {
                     alignment: center;
                     spacing: 8px;
@@ -2012,7 +2008,7 @@ component AboutPage inherits Rectangle {
 
 component AddDialog inherits Rectangle {
     background: Mocha.crust.with-alpha(0.32);
-    // Escape closes the dialog. Clicks outside the card stay inside the dialog.
+    // Clicks outside the card stay inside the dialog.
     esc := FocusScope {
         key-pressed(event) => {
             if event.text == Key.Escape {
@@ -2048,7 +2044,6 @@ component AddDialog inherits Rectangle {
                     edited(t) => { AddBox.url-edited(t); }
                     accepted => { if AddBox.can-add { AddBox.add(true); } }
                 }
-                // Only takes a line when there is something to say about the link.
                 if AddBox.checking || AddBox.info != "": Text {
                     text: AddBox.checking ? "Checking the link" : AddBox.info;
                     color: AddBox.info-tone == 1 ? Mocha.green : AddBox.info-tone == 4 ? Mocha.red : Mocha.subtext0;
@@ -2105,7 +2100,7 @@ component AddDialog inherits Rectangle {
 
 component ConfirmDialog inherits Rectangle {
     background: Mocha.crust.with-alpha(0.32);
-    // Escape closes the dialog. Clicks outside the card stay inside the dialog.
+    // Clicks outside the card stay inside the dialog.
     esc := FocusScope {
         key-pressed(event) => {
             if event.text == Key.Escape {
@@ -2152,7 +2147,7 @@ component ConfirmDialog inherits Rectangle {
 
 component LimitDialog inherits Rectangle {
     background: Mocha.crust.with-alpha(0.32);
-    // Escape closes the dialog. Clicks outside the card stay inside the dialog.
+    // Clicks outside the card stay inside the dialog.
     esc := FocusScope {
         key-pressed(event) => {
             if event.text == Key.Escape {

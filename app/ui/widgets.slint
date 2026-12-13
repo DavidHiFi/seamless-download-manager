@@ -332,7 +332,7 @@ export component Dropdown inherits Rectangle {
                 spacing: 2px;
                 for opt[i] in root.options: MenuRow {
                     text: opt;
-                    icon: i == root.current ? "\u{f00c}" : "";
+                    icon: i == root.current ? Glyph.check : "";
                     current: i == root.current;
                     clicked => {
                         root.current = i;
