@@ -33,9 +33,9 @@ pub(crate) fn routes(state: AppState) -> Router<AppState> {
         .route("/api/v2/torrents/add", post(add))
         .route("/api/v2/torrents/info", get(info).post(info))
         .route("/api/v2/torrents/categories", get(categories).post(categories))
-        .route("/api/v2/torrents/createCategory", post(ok))
-        .route("/api/v2/torrents/editCategory", post(ok))
-        .route("/api/v2/torrents/setCategory", post(ok))
+        .route("/api/v2/torrents/createCategory", post(create_category))
+        .route("/api/v2/torrents/editCategory", post(edit_category))
+        .route("/api/v2/torrents/setCategory", post(set_category))
         .route("/api/v2/torrents/addTags", post(ok))
         .route("/api/v2/torrents/setForceStart", post(ok))
         .route("/api/v2/torrents/topPrio", post(ok))
@@ -118,6 +118,62 @@ async fn categories(State(state): State<AppState>) -> Json<Value> {
         out.insert(c.name.clone(), json!({"name": c.name, "savePath": if c.use_folder { c.folder.clone() } else { String::new() }}));
     }
     Json(Value::Object(out))
+}
+
+fn ensure_category(state: &AppState, name: &str, save_path: &str) -> bool {
+    if state.manager.categories().iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
+        return true;
+    }
+    let cat = sdm_core::Category {
+        id: -1,
+        name: name.trim().to_string(),
+        icon: String::new(),
+        folder: save_path.trim().to_string(),
+        use_folder: !save_path.trim().is_empty(),
+        extensions: Vec::new(),
+        url_patterns: Vec::new(),
+    };
+    state.manager.save_category(cat).is_ok()
+}
+
+async fn create_category(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let (fields, _) = form(&headers, &body);
+    let name = field(&fields, "category").unwrap_or_default();
+    if name.trim().is_empty() {
+        return (StatusCode::BAD_REQUEST, "Fails.").into_response();
+    }
+    let save_path = field(&fields, "savePath").unwrap_or_default();
+    if ensure_category(&state, &name, &save_path) { text("Ok.") } else { (StatusCode::INTERNAL_SERVER_ERROR, "Fails.").into_response() }
+}
+
+async fn edit_category(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let (fields, _) = form(&headers, &body);
+    let old_name = field(&fields, "category").unwrap_or_default();
+    let new_name = field(&fields, "newCategory").unwrap_or_else(|| old_name.clone());
+    let save_path = field(&fields, "savePath").unwrap_or_default();
+    if old_name.trim().is_empty() || new_name.trim().is_empty() {
+        return (StatusCode::BAD_REQUEST, "Fails.").into_response();
+    }
+    let existing = state.manager.categories().into_iter().find(|c| c.name.eq_ignore_ascii_case(&old_name));
+    match existing {
+        Some(mut cat) => {
+            cat.name = new_name.trim().to_string();
+            if !save_path.trim().is_empty() {
+                cat.folder = save_path.trim().to_string();
+                cat.use_folder = true;
+            }
+            match state.manager.save_category(cat) { Ok(_) => text("Ok."), Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Fails.").into_response() }
+        }
+        None => if ensure_category(&state, &new_name, &save_path) { text("Ok.") } else { (StatusCode::INTERNAL_SERVER_ERROR, "Fails.").into_response() },
+    }
+}
+
+async fn set_category(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let (fields, _) = form(&headers, &body);
+    if let Some(name) = field(&fields, "category").filter(|s| !s.trim().is_empty()) {
+        let _ = ensure_category(&state, &name, "");
+    }
+    text("Ok.")
 }
 
 /// Saves a sent .torrent file where the manager can open it, and returns its path.
