@@ -588,13 +588,16 @@ pub async fn search(
         }));
     }
 
+    // What to ask each server for: the global cap (0 = no cap, so ask big), floored so a
+    // tiny cap never starves a server that could return more.
+    let server_limit = if settings.results_limit == 0 { 5000 } else { settings.results_limit.max(40) };
     if use_native_prowlarr {
         let url = settings.prowlarr_url.clone();
         let key = settings.prowlarr_api_key.clone();
         let q = query.to_string();
         let timeout_secs = settings.site_timeout_secs.max(10);
         tasks.push(tokio::spawn(async move {
-            search_prowlarr_native(&url, &key, &q, timeout_secs).await
+            search_prowlarr_native(&url, &key, &q, timeout_secs, server_limit).await
         }));
     }
 
@@ -604,7 +607,7 @@ pub async fn search(
         let q = query.to_string();
         let timeout_secs = settings.site_timeout_secs.max(10);
         tasks.push(tokio::spawn(async move {
-            search_jackett_native(&url, &key, &q, timeout_secs).await
+            search_jackett_native(&url, &key, &q, timeout_secs, server_limit).await
         }));
     }
 
@@ -858,9 +861,9 @@ struct ProwlarrItem {
     info_hash: Option<String>,
 }
 
-async fn search_prowlarr_native(base_url: &str, api_key: &str, query: &str, timeout_secs: u64) -> (Vec<SearchHit>, Vec<SiteStatus>) {
+async fn search_prowlarr_native(base_url: &str, api_key: &str, query: &str, timeout_secs: u64, limit: usize) -> (Vec<SearchHit>, Vec<SiteStatus>) {
     let base = base_url.trim().trim_end_matches('/');
-    let url = format!("{base}/api/v1/search?query={}&type=search", urlencoding(query));
+    let url = format!("{base}/api/v1/search?query={}&type=search&limit={limit}", urlencoding(query));
     let client = match reqwest::Client::builder().timeout(Duration::from_secs(timeout_secs)).build() {
         Ok(c) => c,
         Err(e) => {
@@ -960,10 +963,10 @@ async fn search_prowlarr_native(base_url: &str, api_key: &str, query: &str, time
     )
 }
 
-async fn search_jackett_native(base_url: &str, api_key: &str, query: &str, timeout_secs: u64) -> (Vec<SearchHit>, Vec<SiteStatus>) {
+async fn search_jackett_native(base_url: &str, api_key: &str, query: &str, timeout_secs: u64, limit: usize) -> (Vec<SearchHit>, Vec<SiteStatus>) {
     let base = base_url.trim().trim_end_matches('/');
     let url = format!(
-        "{base}/api/v2.0/indexers/all/results?apikey={}&Query={}",
+        "{base}/api/v2.0/indexers/all/results?apikey={}&Query={}&limit={limit}",
         urlencoding(api_key.trim()),
         urlencoding(query)
     );

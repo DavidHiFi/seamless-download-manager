@@ -1070,7 +1070,7 @@ fn wire_torrents(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>
                 .unwrap_or_else(|e| e.into_inner())
                 .iter()
                 .filter(|h| {
-                    if min_seeds > 0 && h.seeders < min_seeds {
+                    if min_seeds > 0 && h.seeders >= 0 && h.seeders < min_seeds {
                         return false;
                     }
                     if !filter.is_empty()
@@ -1085,21 +1085,54 @@ fn wire_torrents(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>
                 .collect();
 
             list.sort_by(|a, b| {
-                let ord = match sort_col {
-                    1 => a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()),
-                    2 => a.size.cmp(&b.size),
-                    3 => a.leechers.cmp(&b.leechers),
-                    4 => a.engine.to_ascii_lowercase().cmp(&b.engine.to_ascii_lowercase()),
-                    5 => a.pub_date.cmp(&b.pub_date),
-                    _ => a.seeders.cmp(&b.seeders).then_with(|| a.size.cmp(&b.size)),
-                };
-                if sort_asc { ord } else { ord.reverse() }
+                // Unknown counts (-1) always sort last, whichever way the column runs.
+                let directed = |x: i64, y: i64| if sort_asc { x.cmp(&y) } else { y.cmp(&x) };
+                match sort_col {
+                    1 => {
+                        let o = a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase());
+                        if sort_asc { o } else { o.reverse() }
+                    }
+                    2 => match (a.size < 0, b.size < 0) {
+                        (true, false) => std::cmp::Ordering::Greater,
+                        (false, true) => std::cmp::Ordering::Less,
+                        _ => directed(a.size, b.size),
+                    },
+                    3 => match (a.leechers < 0, b.leechers < 0) {
+                        (true, false) => std::cmp::Ordering::Greater,
+                        (false, true) => std::cmp::Ordering::Less,
+                        _ => directed(a.leechers, b.leechers),
+                    },
+                    4 => {
+                        let o = a.engine.to_ascii_lowercase().cmp(&b.engine.to_ascii_lowercase());
+                        if sort_asc { o } else { o.reverse() }
+                    }
+                    5 => {
+                        let o = a.pub_date.cmp(&b.pub_date);
+                        if sort_asc { o } else { o.reverse() }
+                    }
+                    _ => match (a.seeders < 0, b.seeders < 0) {
+                        (true, false) => std::cmp::Ordering::Greater,
+                        (false, true) => std::cmp::Ordering::Less,
+                        (true, true) => match (a.size < 0, b.size < 0) {
+                            (true, false) => std::cmp::Ordering::Greater,
+                            (false, true) => std::cmp::Ordering::Less,
+                            _ => directed(a.size, b.size),
+                        },
+                        _ => directed(a.seeders, b.seeders).then_with(|| {
+                            match (a.size < 0, b.size < 0) {
+                                (true, false) => std::cmp::Ordering::Greater,
+                                (false, true) => std::cmp::Ordering::Less,
+                                _ => directed(a.size, b.size),
+                            }
+                        }),
+                    },
+                }
             });
 
             let rows: Vec<TorrentHit> = list
                 .iter()
                 .map(|r| TorrentHit {
-                    name: r.name.as_str().into(),
+                    name: if r.name.is_empty() { "Unknown title".into() } else { r.name.as_str().into() },
                     size: if r.size > 0 { fmt::size(r.size as u64, decimal).into() } else { "Unknown".into() },
                     seeders: if r.seeders >= 0 { r.seeders.to_string().into() } else { "?".into() },
                     leechers: if r.leechers >= 0 { r.leechers.to_string().into() } else { "?".into() },
@@ -1831,7 +1864,7 @@ fn save_prefs(app: &AppWindow, manager: &Arc<Manager>) -> Result<(), String> {
     s.torrent.metadata_timeout_secs = parse_num(&p.get_torrent_meta_secs(), "Metadata wait", 15, 600).unwrap_or(120);
     s.search.hide_adult = p.get_search_hide_adult();
     s.search.min_seeds = parse_num(&p.get_search_min_seeds(), "Minimum seeds", 0, 100_000).unwrap_or(0) as u32;
-    s.search.results_limit = parse_num(&p.get_search_limit(), "Results limit", 10, 2000)? as usize;
+    s.search.results_limit = parse_num(&p.get_search_limit(), "Results limit", 10, 20000)? as usize;
     s.search.search_timeout_secs = parse_num(&p.get_search_timeout(), "Search timeout", 10, 600)?;
     s.search.prowlarr_url = p.get_search_prowlarr_url().trim().to_string();
     s.search.prowlarr_api_key = p.get_search_prowlarr_key().trim().to_string();

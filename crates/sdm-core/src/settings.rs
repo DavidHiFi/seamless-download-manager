@@ -183,7 +183,7 @@ impl Default for SearchSettings {
         Self {
             disabled_plugins: vec!["bitsearch".into()],
             default_category: "all".into(),
-            results_limit: 200,
+            results_limit: 5000,
             site_timeout_secs: 20,
             search_timeout_secs: 60,
             hide_adult: true,

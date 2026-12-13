@@ -1181,7 +1181,7 @@ component SettingsPage inherits Rectangle {
                             }
                             SettingRow {
                                 title: "Max results per search";
-                                hint: "Default 200.";
+                                hint: "Default 5000.";
                                 NumberField { text <=> Prefs.search-limit; }
                             }
                             SettingRow {
@@ -1620,6 +1620,8 @@ component KindChip inherits Rectangle {
 }
 
 component TorrentRow inherits Rectangle {
+    accessible-role: list-item;
+    accessible-label: hit.name + ", " + hit.site;
     in property <TorrentHit> hit;
     in property <int> index;
     in property <bool> show-extra;
@@ -1655,14 +1657,16 @@ component TorrentRow inherits Rectangle {
             HorizontalLayout {
                 spacing: 10px;
                 alignment: start;
-                Text { text: root.hit.site; color: Mocha.blue; font-size: Mocha.fs-small; vertical-alignment: center; }
-                if root.hit.date != "": Text { text: root.hit.date; color: Mocha.overlay1; font-size: Mocha.fs-small; vertical-alignment: center; }
+                Text { text: root.hit.site; color: Mocha.blue; font-size: Mocha.fs-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                if root.hit.date != "": Text { text: root.hit.date; color: Mocha.overlay1; font-size: Mocha.fs-small; vertical-alignment: center; overflow: elide; }
             }
         }
         if root.show-size: Text { text: root.hit.size; color: Mocha.subtext1; font-size: Mocha.fs-small; vertical-alignment: center; width: root.w-size; horizontal-alignment: right; overflow: elide; }
-        if root.show-seeds: Text { text: root.hit.seeders; color: Mocha.green; font-size: Mocha.fs-small; vertical-alignment: center; width: root.w-seeds; horizontal-alignment: right; }
-        if root.show-extra && root.show-peers: Text { text: root.hit.leechers; color: Mocha.peach; font-size: Mocha.fs-small; vertical-alignment: center; width: root.w-peers; horizontal-alignment: right; }
+        if root.show-seeds: Text { text: root.hit.seeders; color: Mocha.green; font-size: Mocha.fs-small; vertical-alignment: center; width: root.w-seeds; horizontal-alignment: right; overflow: elide; }
+        if root.show-extra && root.show-peers: Text { text: root.hit.leechers; color: Mocha.peach; font-size: Mocha.fs-small; vertical-alignment: center; width: root.w-peers; horizontal-alignment: right; overflow: elide; }
+        // The globe slot is always occupied, so rows with and without a page line their columns up the same way.
         if root.hit.desc-link != "": Button { text: ""; icon: Glyph.globe; compact: true; tip: "Open page"; clicked => { TorrentBox.open-page(root.index); } }
+        if root.hit.desc-link == "": Rectangle { width: 36px; }
         Button { text: ""; icon: Glyph.copy; compact: true; tip: "Copy link"; clicked => { TorrentBox.copy-link(root.index); } }
         Button { text: "Get"; icon: Glyph.download; compact: true; primary: true; tip: "Download"; clicked => { TorrentBox.download(root.index); } }
     }
