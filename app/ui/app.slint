@@ -1775,24 +1775,28 @@ component TorrentsPage inherits Rectangle {
             HorizontalLayout {
                 spacing: 6px;
                 alignment: start;
-                for kind[i] in root.kinds: if i < 5: KindChip {
-                    text: kind;
-                    current: TorrentBox.category == i;
-                    picked => {
-                        TorrentBox.category = i;
-                        if !TorrentBox.busy && TorrentBox.query != "" { TorrentBox.search(); }
+                for kind[i] in root.kinds: HorizontalLayout {
+                    if i < 5: KindChip {
+                        text: kind;
+                        current: TorrentBox.category == i;
+                        picked => {
+                            TorrentBox.category = i;
+                            if !TorrentBox.busy && TorrentBox.query != "" { TorrentBox.search(); }
+                        }
                     }
                 }
             }
             HorizontalLayout {
                 spacing: 6px;
                 alignment: start;
-                for kind[i] in root.kinds: if i >= 5: KindChip {
-                    text: kind;
-                    current: TorrentBox.category == i;
-                    picked => {
-                        TorrentBox.category = i;
-                        if !TorrentBox.busy && TorrentBox.query != "" { TorrentBox.search(); }
+                for kind[i] in root.kinds: HorizontalLayout {
+                    if i >= 5: KindChip {
+                        text: kind;
+                        current: TorrentBox.category == i;
+                        picked => {
+                            TorrentBox.category = i;
+                            if !TorrentBox.busy && TorrentBox.query != "" { TorrentBox.search(); }
+                        }
                     }
                 }
             }
