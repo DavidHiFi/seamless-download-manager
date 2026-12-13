@@ -1,7 +1,5 @@
-//! Unified torrent & plugin search: runs qBittorrent `nova3` Python plugins unchanged
-//! (windowless via CREATE_NO_WINDOW) alongside native Rust Prowlarr, Jackett, and
-//! public indexers. Supports one-click import from qBittorrent, plugin install/remove,
-//! deduplication by info-hash, NSFW filtering, per-site status, and API key redaction.
+//! Unified torrent search: windowless nova3 Python plugins plus native Prowlarr and Jackett.
+//! Dedupes by info hash and redacts API keys from anything shown or logged.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -19,7 +17,6 @@ use crate::settings::SearchSettings;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// One search result from any plugin or native indexer.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SearchHit {
     pub name: String,
@@ -179,12 +176,10 @@ pub fn import_from_qbittorrent(data_dir: &Path) -> Result<ImportSummary> {
     let dst_engines = engines_dir(data_dir);
     fs::create_dir_all(&dst_engines)?;
 
-    // Copy core nova3 helper scripts
     for file in ["__init__.py", "nova2.py", "nova2dl.py", "novaprinter.py", "helpers.py", "socks.py", "tracker_scrape.py"] {
         let src = src_root.join(file);
         if src.is_file() {
             let dst = dst_root.join(file);
-            // Clear read-only attribute if destination exists
             if dst.exists() {
                 if let Ok(mut perms) = fs::metadata(&dst).map(|m| m.permissions()) {
                     perms.set_readonly(false);
@@ -216,7 +211,6 @@ pub fn import_from_qbittorrent(data_dir: &Path) -> Result<ImportSummary> {
         }
     }
 
-    // Read prowlarr.json & jackett.json keys if present
     if let Ok(text) = fs::read_to_string(dst_engines.join("prowlarr.json")) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
             summary.prowlarr_url = v.get("url").and_then(|x| x.as_str()).map(|s| s.to_string());
@@ -230,7 +224,6 @@ pub fn import_from_qbittorrent(data_dir: &Path) -> Result<ImportSummary> {
         }
     }
 
-    // Copy RSS feeds if present
     if let Some(roaming) = std::env::var_os("APPDATA") {
         let qbt_rss = PathBuf::from(roaming).join("qBittorrent").join("rss");
         if qbt_rss.is_dir() {
@@ -416,7 +409,6 @@ pub fn list_plugins(data_dir: &Path, settings: &SearchSettings) -> Vec<PluginInf
     let disabled: HashSet<String> = settings.disabled_plugins.iter().cloned().collect();
     let mut out = Vec::new();
 
-    // Native Rust Prowlarr & Jackett (shown when URL + key configured)
     if !settings.prowlarr_url.trim().is_empty() && !settings.prowlarr_api_key.trim().is_empty() {
         out.push(PluginInfo {
             id: "native_prowlarr".into(),
@@ -580,7 +572,6 @@ pub async fn search(
 
     let mut tasks = Vec::new();
 
-    // 1. Run nova3 Python plugins
     if !nova_plugins.is_empty() {
         let data_dir_c = data_dir.to_path_buf();
         let py_cfg = settings.python_path.clone();
@@ -597,7 +588,6 @@ pub async fn search(
         }));
     }
 
-    // 2. Native Rust Prowlarr
     if use_native_prowlarr {
         let url = settings.prowlarr_url.clone();
         let key = settings.prowlarr_api_key.clone();
@@ -608,7 +598,6 @@ pub async fn search(
         }));
     }
 
-    // 3. Native Rust Jackett
     if use_native_jackett {
         let url = settings.jackett_url.clone();
         let key = settings.jackett_api_key.clone();
@@ -619,7 +608,7 @@ pub async fn search(
         }));
     }
 
-    // 4. If no plugins at all are installed, fall back to built-in Rust public trackers
+    // Fall back to built-in trackers when nothing else ran.
     if tasks.is_empty() {
         let q = query.to_string();
         let limit = settings.results_limit.max(40);
@@ -677,7 +666,6 @@ pub async fn search(
         }
     }
 
-    // Filter NSFW and deduplicate by info_hash (or exact link)
     let mut seen = HashSet::new();
     let hide_adult = settings.hide_adult;
     let min_seeds = settings.min_seeds as i64;

@@ -657,8 +657,6 @@ impl Manager {
         Ok(engine)
     }
 
-    // ---- adding ----
-
     pub fn add(self: &Arc<Self>, req: AddRequest) -> Result<i64> {
         let url = req.url.trim().to_string();
         let is_magnet = url.starts_with("magnet:?");
@@ -777,12 +775,10 @@ impl Manager {
         Ok(id)
     }
 
-    /// Asks the window to show its add dialog for this link.
     pub fn request_show(&self) {
         self.emit(ManagerEvent::ShowRequested);
     }
 
-    /// Asks the window to close the app.
     pub fn request_exit(&self) {
         self.emit(ManagerEvent::ExitRequested);
     }
@@ -827,8 +823,6 @@ impl Manager {
         self.emit(ManagerEvent::Added(id));
         Ok(id)
     }
-
-    // ---- controlling ----
 
     pub fn start(self: &Arc<Self>, id: i64) {
         let mut st = self.lock();
@@ -1013,8 +1007,6 @@ impl Manager {
         }
         self.pump(&mut st);
     }
-
-    // ---- scheduling ----
 
     fn next_startable(st: &State) -> Option<i64> {
         let queued = |id: &i64| st.items.get(id).is_some_and(|i| i.status == Status::Queued);
@@ -1274,8 +1266,6 @@ impl Manager {
         }
         self.pump(st);
     }
-
-    // ---- settings, queues, categories ----
 
     pub fn settings(&self) -> Settings {
         self.lock().settings.clone()

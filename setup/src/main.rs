@@ -1,10 +1,6 @@
 #![windows_subsystem = "windows"]
-//! Installer and remover for Seamless Download Manager. Installs for the current user only:
-//! the programs go in `%LOCALAPPDATA%\SeamlessDownloadManager\bin`, next to the app's data.
-//!
-//! `--silent` installs (or with `--uninstall`, removes) without a window, for scripted tests.
-//! Silent options: `--no-autostart`, `--no-start-menu`, `--no-browsers`, `--open`,
-//! `--delete-data`. Exit code 0 when it worked, 1 when not; `setup-log.txt` in `%TEMP%` says why.
+//! Installer and remover for Seamless Download Manager, current user only; programs go in `%LOCALAPPDATA%\SeamlessDownloadManager\bin`.
+//! `--silent` installs or removes (`--uninstall`) with no window; options `--no-autostart`, `--no-start-menu`, `--no-browsers`, `--open`, `--delete-data`; exit 0 or 1, reason in `%TEMP%\seamless-download-manager-setup-log.txt`.
 
 mod sys;
 

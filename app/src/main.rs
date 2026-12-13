@@ -90,7 +90,6 @@ fn main() -> Result<()> {
 
     let app = AppWindow::new()?;
 
-    // The downloads sidebar reopens folded or open, at the width it was dragged to.
     {
         let settings = manager.settings();
         let ui = app.global::<Ui>();
@@ -363,8 +362,6 @@ fn toast(app: &AppWindow, view: &Rc<RefCell<View>>, text: impl Into<SharedString
         }
     });
 }
-
-// ---------- the list ----------
 
 fn glyph(code: u32) -> SharedString {
     char::from_u32(code).map(|c| c.to_string()).unwrap_or_default().into()
@@ -1026,8 +1023,6 @@ fn refresh_plugins_dialog(app: &AppWindow, manager: &Arc<Manager>) {
     refresh_search_scopes(app, manager);
 }
 
-// ---------- the add box ----------
-
 fn looks_like_link(text: &str) -> bool {
     let t = text.trim();
     if t.starts_with("magnet:?") {
@@ -1636,8 +1631,6 @@ fn pick_folder(start: &str) -> Option<String> {
     dialog.pick_folder().map(|p| p.display().to_string())
 }
 
-// ---------- settings ----------
-
 fn load_prefs(app: &AppWindow, manager: &Arc<Manager>) {
     let s = manager.settings();
     let p = app.global::<Prefs>();
@@ -1914,7 +1907,7 @@ fn wire_prefs(app: &AppWindow, view: &Rc<RefCell<View>>) {
             let Some(app) = weak.upgrade() else { return };
             let manager = view.borrow().manager.clone();
             let mut def = sdm_core::settings::Settings::default();
-            // Keep existing API key and Prowlarr/Jackett keys so user doesn't lose connections
+            // Keep the existing API key and Prowlarr/Jackett keys so the user doesn't lose connections
             let cur = manager.settings();
             def.api_key = cur.api_key;
             def.search.prowlarr_api_key = cur.search.prowlarr_api_key;
@@ -1998,8 +1991,6 @@ fn wire_prefs(app: &AppWindow, view: &Rc<RefCell<View>>) {
         });
     }
 }
-
-// ---------- queues ----------
 
 fn wire_queues(app: &AppWindow, view: &Rc<RefCell<View>>) {
     let ui = app.global::<Ui>();

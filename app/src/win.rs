@@ -200,10 +200,8 @@ fn apply_glass_abgr(hwnd: HWND, abgr: u32) {
     }
 }
 
-/// Keeps the window alive when Explorer restarts. Windows then sends every window a "taskbar
-/// created" message, and the window library answers it by calling the taskbar while it holds
-/// its own lock. The taskbar calls back into the window, which waits on that same lock forever,
-/// and Explorer waits on us. We never hide from the taskbar, so the message can skip it.
+/// Keeps the window alive when Explorer restarts: answering TaskbarCreated while holding the window lock deadlocks Explorer.
+/// We never hide from the taskbar, so the message can skip it.
 pub fn guard_taskbar_restart(hwnd: HWND) {
     unsafe {
         let _ = SetWindowSubclass(hwnd, Some(taskbar_guard_proc), 0x5D4D, 0);
