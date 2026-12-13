@@ -511,8 +511,8 @@ component Sidebar inherits Rectangle {
             alignment: start;
             HorizontalLayout {
                 height: 30px;
-                // 8px in when open, so the chevron's centre lands on the nav icons' centre below.
-                padding-left: root.collapsed ? 0px : 8px;
+                // 8px in when open, 4px when folded: the chevron's centre lands on the nav icons' centre either way.
+                padding-left: root.collapsed ? 4px : 8px;
                 spacing: 6px;
                 toggle-box := Rectangle {
                     width: 20px;
@@ -522,6 +522,8 @@ component Sidebar inherits Rectangle {
                     border-color: transparent;
                     HoverEdge { border-radius: parent.border-radius; lit: tb.has-hover; }
                     Text {
+                        width: 20px;
+                        height: 30px;
                         text: root.collapsed ? Glyph.chevron-right : Glyph.chevron-left;
                         color: Mocha.subtext1;
                         font-size: 13px;
