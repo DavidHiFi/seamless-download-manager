@@ -123,6 +123,7 @@ export global Prefs {
     in-out property <bool> wait-fresh;
     in-out property <bool> decimal-units;
     in-out property <string> port;
+    in-out property <bool> qbit-door;
     in-out property <bool> autostart;
     in-out property <bool> tray;
     in-out property <bool> start-hidden;
@@ -1339,6 +1340,11 @@ component SettingsPage inherits Rectangle {
                         SettingRow {
                             title: "Browser key";
                             Button { text: "Copy key"; icon: Glyph.copy; clicked => { Prefs.copy-key(); } }
+                        }
+                        SettingRow {
+                            title: "Take torrents from Prowlarr";
+                            hint: "Prowlarr, Sonarr and Radarr can send grabs here as if this were qBittorrent.";
+                            Switch { checked <=> Prefs.qbit-door; toggled => { Prefs.changed(); } }
                         }
                         SettingRow {
                             title: "Video helpers (yt-dlp & ffmpeg)";

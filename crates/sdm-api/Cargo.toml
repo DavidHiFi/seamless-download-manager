@@ -9,6 +9,7 @@ sdm-core.workspace = true
 sdm-engine.workspace = true
 tokio.workspace = true
 axum.workspace = true
+url.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true

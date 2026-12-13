@@ -19,6 +19,8 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+mod qbit;
+
 const API_KEY_HEADER: &str = "x-api-key";
 
 #[derive(Clone)]
@@ -568,7 +570,7 @@ fn router(manager: Arc<Manager>) -> Router {
         .route("/v1/categories", get(categories))
         .route("/v1/exit", post(exit))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_key));
-    Router::new().route("/ping", post(ping)).route("/rpc", post(rpc)).merge(protected).fallback(not_found).with_state(state)
+    Router::new().route("/ping", post(ping)).route("/rpc", post(rpc)).merge(qbit::routes(state.clone())).merge(protected).fallback(not_found).with_state(state)
 }
 
 struct Server {
@@ -666,6 +668,51 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
+
+    async fn raw(port: u16, method: &str, path: &str, ctype: &str, body: &str) -> (u16, String, String) {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let req = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut got = Vec::new();
+        stream.read_to_end(&mut got).await.unwrap();
+        let text = String::from_utf8_lossy(&got).into_owned();
+        let status: u16 = text.split_whitespace().nth(1).unwrap().parse().unwrap();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        (status, head.to_string(), body.to_string())
+    }
+
+    #[tokio::test]
+    async fn qbittorrent_door_takes_a_magnet() {
+        let (_d, manager, handle, _key) = start().await;
+        let port = handle.port();
+        let form = "application/x-www-form-urlencoded";
+        let (status, head, body) = raw(port, "POST", "/api/v2/auth/login", form, "username=&password=").await;
+        assert_eq!(status, 200);
+        assert_eq!(body, "Ok.");
+        assert!(head.to_ascii_lowercase().contains("set-cookie: sid="));
+        let (_, _, body) = raw(port, "POST", "/api/v2/auth/login", form, "username=admin&password=wrong").await;
+        assert_eq!(body, "Fails.");
+        let (status, _, body) = raw(port, "GET", "/api/v2/app/webapiVersion", form, "").await;
+        assert_eq!(status, 200);
+        assert_eq!(body, "2.11.3");
+        let magnet = "magnet%3A%3Fxt%3Durn%3Abtih%3A0123456789ABCDEF0123456789ABCDEF01234567%26dn%3DTest%2BShow";
+        let (status, _, body) = raw(port, "POST", "/api/v2/torrents/add", form, &format!("urls={magnet}&paused=true")).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body, "Ok.");
+        let (status, _, body) = raw(port, "GET", "/api/v2/torrents/info", form, "").await;
+        assert_eq!(status, 200);
+        let list: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(list[0]["hash"], "0123456789abcdef0123456789abcdef01234567");
+        let mut settings = manager.settings();
+        settings.qbit_compat_enabled = false;
+        manager.update_settings(settings).unwrap();
+        let (status, _, _) = raw(port, "GET", "/api/v2/app/webapiVersion", form, "").await;
+        assert_eq!(status, 404);
+        handle.stop().await;
+    }
 
     async fn start() -> (tempfile::TempDir, Arc<Manager>, ApiHandle, String) {
         let dir = tempfile::tempdir().unwrap();

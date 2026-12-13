@@ -1656,6 +1656,7 @@ fn load_prefs(app: &AppWindow, manager: &Arc<Manager>) {
     p.set_wait_fresh(s.wait_for_fresh_links);
     p.set_decimal_units(is_decimal(s.size_unit));
     p.set_port(s.api_port.to_string().into());
+    p.set_qbit_door(s.qbit_compat_enabled);
     p.set_autostart(s.auto_start_on_boot);
     p.set_tray(s.use_system_tray);
     p.set_start_hidden(s.start_minimized_to_tray);
@@ -1802,6 +1803,7 @@ fn save_prefs(app: &AppWindow, manager: &Arc<Manager>) -> Result<(), String> {
     s.speed_unit = unit;
     s.api_port = parse_num(&p.get_port(), "The port", 1024, 65535)? as u16;
     s.auto_start_on_boot = p.get_autostart();
+    s.qbit_compat_enabled = p.get_qbit_door();
     s.use_system_tray = p.get_tray();
     s.start_minimized_to_tray = p.get_start_hidden();
     let tint_pct = parse_num(&p.get_tint_text(), "Glass tint", 18, 88).unwrap_or((s.window_tint * 100.0).round() as u64);

@@ -256,6 +256,8 @@ pub struct Settings {
     pub api_enabled: bool,
     pub api_port: u16,
     pub api_key: String,
+    /// Answer qBittorrent-style requests so Prowlarr and similar tools can send torrents here.
+    pub qbit_compat_enabled: bool,
     pub window_tint: f32,
     pub start_minimized_to_tray: bool,
     pub proxy: ProxyConfig,
@@ -364,6 +366,7 @@ impl Default for Settings {
             api_enabled: true,
             api_port: 15161,
             api_key: String::new(),
+            qbit_compat_enabled: true,
             window_tint: 0.45,
             start_minimized_to_tray: false,
             proxy: ProxyConfig::System,
