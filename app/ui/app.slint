@@ -1676,13 +1676,18 @@ component TorrentRow inherits Rectangle {
         if root.show-extra && root.show-peers: ColumnLine { }
         if root.show-extra && root.show-peers: Text { text: root.hit.leechers; color: Mocha.peach; font-size: Mocha.fs-small; vertical-alignment: center; width: root.w-peers; horizontal-alignment: right; overflow: elide; }
         ColumnLine { }
-        HorizontalLayout {
+        Rectangle {
             // Fixed width: the header reserves the same space, so its columns end where the rows' do.
             width: 114px;
-            spacing: 6px;
-            Button { text: ""; icon: Glyph.globe; enabled: root.hit.desc-link != ""; tip: "Open page"; clicked => { TorrentBox.open-page(root.index); } }
-            Button { text: ""; icon: Glyph.copy; tip: "Copy link"; clicked => { TorrentBox.copy-link(root.index); } }
-            Button { text: ""; icon: Glyph.download; primary: true; tip: "Download"; clicked => { TorrentBox.download(root.index); } }
+            HorizontalLayout {
+                // A fixed 34px band, centred, so the squares never stretch to the row's height.
+                y: (parent.height - self.height) / 2;
+                height: 34px;
+                spacing: 6px;
+                Button { text: ""; icon: Glyph.globe; enabled: root.hit.desc-link != ""; tip: "Open page"; clicked => { TorrentBox.open-page(root.index); } }
+                Button { text: ""; icon: Glyph.copy; tip: "Copy link"; clicked => { TorrentBox.copy-link(root.index); } }
+                Button { text: ""; icon: Glyph.download; primary: true; tip: "Download"; clicked => { TorrentBox.download(root.index); } }
+            }
         }
     }
 }
