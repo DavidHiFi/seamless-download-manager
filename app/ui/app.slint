@@ -1603,12 +1603,13 @@ component KindChip inherits Rectangle {
     in property <string> text;
     in property <bool> current;
     callback picked();
-    height: 30px;
-    border-radius: 15px;
+    height: 28px;
+    border-radius: Mocha.r-box;
     border-width: 2px;
     border-color: current ? Mocha.lavender : Mocha.edge;
-    background: Mocha.base.with-alpha(0.72);
+    background: current ? Mocha.lavender.with-alpha(0.14) : Mocha.base.with-alpha(0.72);
     animate border-color { duration: Mocha.fast; easing: ease-out; }
+    animate background { duration: Mocha.fast; easing: ease-out; }
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
@@ -1617,6 +1618,13 @@ component KindChip inherits Rectangle {
     HoverEdge { border-radius: root.border-radius; lit: ta.has-hover && !ta.pressed; }
     PressEdge { border-radius: root.border-radius; lit: ta.pressed; }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.picked(); } }
+}
+
+// A 1px column line, the same one the downloads list draws between its columns.
+component ColumnLine inherits Rectangle {
+    width: 1px;
+    vertical-stretch: 1;
+    background: Mocha.surface0.with-alpha(0.55);
 }
 
 component TorrentRow inherits Rectangle {
@@ -1631,11 +1639,11 @@ component TorrentRow inherits Rectangle {
     in property <length> w-size: 84px;
     in property <length> w-seeds: 58px;
     in property <length> w-peers: 54px;
-    height: 50px;
-    background: Mocha.card;
+    height: 48px;
+    background: transparent;
     border-radius: Mocha.r-box;
     border-width: 2px;
-    border-color: Mocha.edge;
+    border-color: transparent;
 
     HoverEdge { border-radius: root.border-radius; lit: ta.has-hover && !ta.pressed; }
     PressEdge { border-radius: root.border-radius; lit: ta.pressed; }
@@ -1647,13 +1655,13 @@ component TorrentRow inherits Rectangle {
 
     HorizontalLayout {
         padding-left: 12px;
-        padding-right: 10px;
-        spacing: 10px;
+        padding-right: 12px;
+        spacing: 4.5px;
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
             spacing: 2px;
-            Text { text: root.hit.name; color: Mocha.text; font-size: Mocha.fs-body; overflow: elide; }
+            Text { text: root.hit.name; color: Mocha.text; font-size: Mocha.fs-row; overflow: elide; }
             HorizontalLayout {
                 spacing: 10px;
                 alignment: start;
@@ -1661,14 +1669,21 @@ component TorrentRow inherits Rectangle {
                 if root.hit.date != "": Text { text: root.hit.date; color: Mocha.overlay1; font-size: Mocha.fs-small; vertical-alignment: center; overflow: elide; }
             }
         }
+        if root.show-size: ColumnLine { }
         if root.show-size: Text { text: root.hit.size; color: Mocha.subtext1; font-size: Mocha.fs-small; vertical-alignment: center; width: root.w-size; horizontal-alignment: right; overflow: elide; }
+        if root.show-seeds: ColumnLine { }
         if root.show-seeds: Text { text: root.hit.seeders; color: Mocha.green; font-size: Mocha.fs-small; vertical-alignment: center; width: root.w-seeds; horizontal-alignment: right; overflow: elide; }
+        if root.show-extra && root.show-peers: ColumnLine { }
         if root.show-extra && root.show-peers: Text { text: root.hit.leechers; color: Mocha.peach; font-size: Mocha.fs-small; vertical-alignment: center; width: root.w-peers; horizontal-alignment: right; overflow: elide; }
-        // The globe slot is always occupied, so rows with and without a page line their columns up the same way.
-        if root.hit.desc-link != "": Button { text: ""; icon: Glyph.globe; compact: true; tip: "Open page"; clicked => { TorrentBox.open-page(root.index); } }
-        if root.hit.desc-link == "": Rectangle { width: 36px; }
-        Button { text: ""; icon: Glyph.copy; compact: true; tip: "Copy link"; clicked => { TorrentBox.copy-link(root.index); } }
-        Button { text: "Get"; icon: Glyph.download; compact: true; primary: true; tip: "Download"; clicked => { TorrentBox.download(root.index); } }
+        ColumnLine { }
+        HorizontalLayout {
+            // Fixed width: the header reserves the same space, so its columns end where the rows' do.
+            width: 114px;
+            spacing: 6px;
+            Button { text: ""; icon: Glyph.globe; enabled: root.hit.desc-link != ""; tip: "Open page"; clicked => { TorrentBox.open-page(root.index); } }
+            Button { text: ""; icon: Glyph.copy; tip: "Copy link"; clicked => { TorrentBox.copy-link(root.index); } }
+            Button { text: ""; icon: Glyph.download; primary: true; tip: "Download"; clicked => { TorrentBox.download(root.index); } }
+        }
     }
 }
 
@@ -1713,8 +1728,8 @@ component TorrentsPage inherits Rectangle {
     page-ta := TouchArea { }
     HoverEdge { border-radius: root.border-radius; lit: page-ta.has-hover; }
 
-    property <[string]> kinds: ["All", "Games", "Movies", "TV", "Software", "Music", "Anime", "Books", "Pictures"];
-    // The second chip row is its own list, so no empty cells push it sideways.
+    // The category order is the engine's: index 0 is all, then these in order. Two rows,
+    // each its own list, so no empty cells push the second row sideways.
     property <[string]> kinds-top: ["All", "Games", "Movies", "TV", "Software"];
     property <[string]> kinds-bottom: ["Music", "Anime", "Books", "Pictures"];
 
@@ -1778,28 +1793,24 @@ component TorrentsPage inherits Rectangle {
             HorizontalLayout {
                 spacing: 6px;
                 alignment: start;
-                for kind[i] in root.kinds-top: HorizontalLayout {
-                    KindChip {
-                        text: kind;
-                        current: TorrentBox.category == i;
-                        picked => {
-                            TorrentBox.category = i;
-                            if !TorrentBox.busy && TorrentBox.query != "" { TorrentBox.search(); }
-                        }
+                for kind[i] in root.kinds-top: KindChip {
+                    text: kind;
+                    current: TorrentBox.category == i;
+                    picked => {
+                        TorrentBox.category = i;
+                        if !TorrentBox.busy && TorrentBox.query != "" { TorrentBox.search(); }
                     }
                 }
             }
             HorizontalLayout {
                 spacing: 6px;
                 alignment: start;
-                for kind[j] in root.kinds-bottom: HorizontalLayout {
-                    KindChip {
-                        text: kind;
-                        current: TorrentBox.category == j + 5;
-                        picked => {
-                            TorrentBox.category = j + 5;
-                            if !TorrentBox.busy && TorrentBox.query != "" { TorrentBox.search(); }
-                        }
+                for kind[j] in root.kinds-bottom: KindChip {
+                    text: kind;
+                    current: TorrentBox.category == j + 5;
+                    picked => {
+                        TorrentBox.category = j + 5;
+                        if !TorrentBox.busy && TorrentBox.query != "" { TorrentBox.search(); }
                     }
                 }
             }
@@ -1839,11 +1850,10 @@ component TorrentsPage inherits Rectangle {
         Rectangle { height: 1px; background: Mocha.surface0.with-alpha(0.8); }
         HorizontalLayout {
             height: 30px;
-            padding-left: 18px;
-            padding-right: 154.5px;
-            // 4.5 + 1px grip + 4.5 = the rows' 10px gap, so columns line up under their cells.
-            // 154.5 (was 118): reserves the trailing copy/Get buttons, so the last
-            // header column ends where row values end in every row, on whole pixels.
+            // Same paddings, spacing and column widths as TorrentRow, so every header
+            // label sits over its row values. A grip is the row's column line.
+            padding-left: 12px;
+            padding-right: 12px;
             spacing: 4.5px;
             TouchArea {
                 horizontal-stretch: 1;
@@ -1852,6 +1862,7 @@ component TorrentsPage inherits Rectangle {
                 pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.menu-x = clamp(self.absolute-position.x + self.mouse-x - root.absolute-position.x, 8px, max(8px, root.width - 208px)); root.menu-y = clamp(self.absolute-position.y + self.mouse-y - root.absolute-position.y, 8px, max(8px, root.height - 190px)); col-menu.show(); } }
                 Text { text: TorrentBox.sort-col == 1 ? (TorrentBox.sort-asc ? "Name ▲" : "Name ▼") : "Name"; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; }
             }
+            if root.show-size: ColGrip { target <=> root.col-size; reset-to: 84px; }
             if root.show-size: TouchArea {
                 width: root.col-size;
                 mouse-cursor: pointer;
@@ -1859,7 +1870,7 @@ component TorrentsPage inherits Rectangle {
                 pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.menu-x = clamp(self.absolute-position.x + self.mouse-x - root.absolute-position.x, 8px, max(8px, root.width - 208px)); root.menu-y = clamp(self.absolute-position.y + self.mouse-y - root.absolute-position.y, 8px, max(8px, root.height - 190px)); col-menu.show(); } }
                 Text { text: TorrentBox.sort-col == 2 ? (TorrentBox.sort-asc ? "Size ▲" : "Size ▼") : "Size"; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: right; }
             }
-            if root.show-size: ColGrip { target <=> root.col-size; reset-to: 84px; }
+            if root.show-seeds: ColGrip { target <=> root.col-seeds; reset-to: 58px; }
             if root.show-seeds: TouchArea {
                 width: root.col-seeds;
                 mouse-cursor: pointer;
@@ -1867,7 +1878,7 @@ component TorrentsPage inherits Rectangle {
                 pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.menu-x = clamp(self.absolute-position.x + self.mouse-x - root.absolute-position.x, 8px, max(8px, root.width - 208px)); root.menu-y = clamp(self.absolute-position.y + self.mouse-y - root.absolute-position.y, 8px, max(8px, root.height - 190px)); col-menu.show(); } }
                 Text { text: TorrentBox.sort-col == 0 ? (TorrentBox.sort-asc ? "Seeds ▲" : "Seeds ▼") : "Seeds"; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: right; }
             }
-            if root.show-seeds: ColGrip { target <=> root.col-seeds; reset-to: 58px; }
+            if root.show-peers && root.width >= 760px: ColGrip { target <=> root.col-peers; reset-to: 54px; }
             if root.show-peers && root.width >= 760px: TouchArea {
                 width: root.col-peers;
                 mouse-cursor: pointer;
@@ -1875,7 +1886,8 @@ component TorrentsPage inherits Rectangle {
                 pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.menu-x = clamp(self.absolute-position.x + self.mouse-x - root.absolute-position.x, 8px, max(8px, root.width - 208px)); root.menu-y = clamp(self.absolute-position.y + self.mouse-y - root.absolute-position.y, 8px, max(8px, root.height - 190px)); col-menu.show(); } }
                 Text { text: TorrentBox.sort-col == 3 ? (TorrentBox.sort-asc ? "Peers ▲" : "Peers ▼") : "Peers"; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: right; }
             }
-            if root.show-peers && root.width >= 760px: ColGrip { target <=> root.col-peers; reset-to: 54px; }
+            ColumnLine { }
+            Rectangle { width: 114px; }
         }
         Rectangle { height: 1px; background: Mocha.surface0.with-alpha(0.5); }
         Rectangle {
@@ -1885,10 +1897,10 @@ component TorrentsPage inherits Rectangle {
                 width: parent.width - 12px;
                 height: parent.height;
                 visible: !TorrentBox.busy && TorrentBox.hits.length > 0;
-                content-height: TorrentBox.hits.length * 56px + 12px;
+                content-height: TorrentBox.hits.length * 50px + 12px;
                 for hit[i] in TorrentBox.hits: TorrentRow {
                     x: 6px;
-                    y: 6px + i * 56px;
+                    y: 6px + i * 50px;
                     width: flick.width - 6px;
                     hit: hit;
                     index: i;
