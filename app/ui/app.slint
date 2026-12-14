@@ -1714,6 +1714,9 @@ component TorrentsPage inherits Rectangle {
     HoverEdge { border-radius: root.border-radius; lit: page-ta.has-hover; }
 
     property <[string]> kinds: ["All", "Games", "Movies", "TV", "Software", "Music", "Anime", "Books", "Pictures"];
+    // The second chip row is its own list, so no empty cells push it sideways.
+    property <[string]> kinds-top: ["All", "Games", "Movies", "TV", "Software"];
+    property <[string]> kinds-bottom: ["Music", "Anime", "Books", "Pictures"];
 
     // Results columns: the header and every row share these, so they cannot drift apart.
     property <length> col-size: 84px;
@@ -1775,8 +1778,8 @@ component TorrentsPage inherits Rectangle {
             HorizontalLayout {
                 spacing: 6px;
                 alignment: start;
-                for kind[i] in root.kinds: HorizontalLayout {
-                    if i < 5: KindChip {
+                for kind[i] in root.kinds-top: HorizontalLayout {
+                    KindChip {
                         text: kind;
                         current: TorrentBox.category == i;
                         picked => {
@@ -1789,12 +1792,12 @@ component TorrentsPage inherits Rectangle {
             HorizontalLayout {
                 spacing: 6px;
                 alignment: start;
-                for kind[i] in root.kinds: HorizontalLayout {
-                    if i >= 5: KindChip {
+                for kind[j] in root.kinds-bottom: HorizontalLayout {
+                    KindChip {
                         text: kind;
-                        current: TorrentBox.category == i;
+                        current: TorrentBox.category == j + 5;
                         picked => {
-                            TorrentBox.category = i;
+                            TorrentBox.category = j + 5;
                             if !TorrentBox.busy && TorrentBox.query != "" { TorrentBox.search(); }
                         }
                     }
