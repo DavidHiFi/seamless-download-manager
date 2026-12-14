@@ -1678,7 +1678,7 @@ component TorrentRow inherits Rectangle {
         ColumnLine { }
         Rectangle {
             // Fixed width: the header reserves the same space, so its columns end where the rows' do.
-            width: 114px;
+            width: 120px;
             HorizontalLayout {
                 // A fixed 34px band, centred, so the squares never stretch to the row's height.
                 y: (parent.height - self.height) / 2;
@@ -1857,7 +1857,8 @@ component TorrentsPage inherits Rectangle {
             height: 30px;
             // Same paddings, spacing and column widths as TorrentRow, so every header
             // label sits over its row values. A grip is the row's column line.
-            padding-left: 12px;
+            // 18 = the rows' 6px list offset + their 12px padding.
+            padding-left: 18px;
             padding-right: 12px;
             spacing: 4.5px;
             TouchArea {
@@ -1865,7 +1866,8 @@ component TorrentsPage inherits Rectangle {
                 mouse-cursor: pointer;
                 clicked => { TorrentBox.sort-by(1); }
                 pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.menu-x = clamp(self.absolute-position.x + self.mouse-x - root.absolute-position.x, 8px, max(8px, root.width - 208px)); root.menu-y = clamp(self.absolute-position.y + self.mouse-y - root.absolute-position.y, 8px, max(8px, root.height - 190px)); col-menu.show(); } }
-                Text { text: TorrentBox.sort-col == 1 ? (TorrentBox.sort-asc ? "Name ▲" : "Name ▼") : "Name"; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: left; }
+                // A layout pins the label to the cell's left; a bare Text inside a TouchArea centres.
+                HorizontalLayout { alignment: start; Text { text: TorrentBox.sort-col == 1 ? (TorrentBox.sort-asc ? "Name ▲" : "Name ▼") : "Name"; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; } }
             }
             if root.show-size: ColGrip { target <=> root.col-size; reset-to: 84px; }
             if root.show-size: TouchArea {
@@ -1873,7 +1875,7 @@ component TorrentsPage inherits Rectangle {
                 mouse-cursor: pointer;
                 clicked => { TorrentBox.sort-by(2); }
                 pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.menu-x = clamp(self.absolute-position.x + self.mouse-x - root.absolute-position.x, 8px, max(8px, root.width - 208px)); root.menu-y = clamp(self.absolute-position.y + self.mouse-y - root.absolute-position.y, 8px, max(8px, root.height - 190px)); col-menu.show(); } }
-                Text { text: TorrentBox.sort-col == 2 ? (TorrentBox.sort-asc ? "Size ▲" : "Size ▼") : "Size"; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: right; }
+                HorizontalLayout { alignment: end; Text { text: TorrentBox.sort-col == 2 ? (TorrentBox.sort-asc ? "Size ▲" : "Size ▼") : "Size"; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; } }
             }
             if root.show-seeds: ColGrip { target <=> root.col-seeds; reset-to: 58px; }
             if root.show-seeds: TouchArea {
@@ -1881,7 +1883,7 @@ component TorrentsPage inherits Rectangle {
                 mouse-cursor: pointer;
                 clicked => { TorrentBox.sort-by(0); }
                 pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.menu-x = clamp(self.absolute-position.x + self.mouse-x - root.absolute-position.x, 8px, max(8px, root.width - 208px)); root.menu-y = clamp(self.absolute-position.y + self.mouse-y - root.absolute-position.y, 8px, max(8px, root.height - 190px)); col-menu.show(); } }
-                Text { text: TorrentBox.sort-col == 0 ? (TorrentBox.sort-asc ? "Seeds ▲" : "Seeds ▼") : "Seeds"; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: right; }
+                HorizontalLayout { alignment: end; Text { text: TorrentBox.sort-col == 0 ? (TorrentBox.sort-asc ? "Seeds ▲" : "Seeds ▼") : "Seeds"; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; } }
             }
             if root.show-peers && root.width >= 760px: ColGrip { target <=> root.col-peers; reset-to: 54px; }
             if root.show-peers && root.width >= 760px: TouchArea {
@@ -1889,10 +1891,11 @@ component TorrentsPage inherits Rectangle {
                 mouse-cursor: pointer;
                 clicked => { TorrentBox.sort-by(3); }
                 pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.menu-x = clamp(self.absolute-position.x + self.mouse-x - root.absolute-position.x, 8px, max(8px, root.width - 208px)); root.menu-y = clamp(self.absolute-position.y + self.mouse-y - root.absolute-position.y, 8px, max(8px, root.height - 190px)); col-menu.show(); } }
-                Text { text: TorrentBox.sort-col == 3 ? (TorrentBox.sort-asc ? "Peers ▲" : "Peers ▼") : "Peers"; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: right; }
+                HorizontalLayout { alignment: end; Text { text: TorrentBox.sort-col == 3 ? (TorrentBox.sort-asc ? "Peers ▲" : "Peers ▼") : "Peers"; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; } }
             }
             ColumnLine { }
-            Rectangle { width: 114px; }
+            // The row's three 36px buttons and their gaps, so the last column ends where the rows' do.
+            Rectangle { width: 120px; }
         }
         Rectangle { height: 1px; background: Mocha.surface0.with-alpha(0.5); }
         Rectangle {
