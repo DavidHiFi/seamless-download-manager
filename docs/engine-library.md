@@ -1,6 +1,6 @@
 # The engine library (`seamless_download_core.dll`)
 
-The Windhawk mod runs the same Rust download engine as the standalone app, loaded as a DLL.
+The standalone app links the same Rust download engine directly. This library form lets other Seamless apps host the engine in their own process.
 Built by `crates/sdm-ffi`. 64-bit only. Each GitHub release ships it as
 `seamless_download_core-<version>.dll` next to the installer.
 

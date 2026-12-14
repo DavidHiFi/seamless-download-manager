@@ -3,3 +3,4 @@ target/
 docs/audit/.analyze.log
 extension/keys/
 *.pem
+__pycache__/

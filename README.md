@@ -47,16 +47,7 @@
 
 To update, run the newer installer. To remove it, use Settings > Apps, or run the installer again and press Remove. Your downloaded files always stay.
 
-<details>
-<summary><b>Run it as a Windhawk mod</b></summary>
-
-<br>
-
-The same engine runs inside [Windhawk](https://windhawk.net) as the **Seamless Download Manager** mod, with no separate app in the tray. Install it from [Seamless Workshop](https://github.com/DavidHiFi/seamless-workshop): open the Workshop, find Seamless Download Manager under Tools and press Install. The Workshop also sets up the engine it needs.
-
-The mod and the app share one download list and one browser link, and only one of them runs at a time.
-
-</details>
+Part of the Seamless family from [Seamless Workshop](https://github.com/DavidHiFi/seamless-workshop). It is a standalone app, not a Windhawk mod: it runs in your tray and starts with Windows when you turn that on.
 
 ## Features
 
@@ -67,7 +58,7 @@ The mod and the app share one download list and one browser link, and only one o
 - Archives unpack themselves, and finished programs get a virus scan.
 - Your own browser extension for Chromium, Zen and Firefox.
 - A Mocha window with frosted glass, a tray icon and sounds.
-- In the Windhawk mod: a finish card, copied links and tray progress.
+- Runs quietly in the tray, with popups when downloads finish.
 
 > [!NOTE]
 > New project. It runs on its author's PC every day, but it has not been tested on many others yet. Bug reports help a lot.
@@ -116,7 +107,7 @@ powershell -File extension\build.ps1
 | `crates/sdm-engine` | Downloading: connections, parts, resume, streams |
 | `crates/sdm-core` | Download list, queues, settings, storage |
 | `crates/sdm-api` | The local, keyed link the extension talks to |
-| `crates/sdm-ffi` | The engine as a library for the Windhawk mod ([commands](docs/engine-library.md)) |
+| `crates/sdm-ffi` | The engine as a library, with the same commands the app uses ([commands](docs/engine-library.md)) |
 | `app` | The window, tray and command line |
 | `host` | The small browser helper |
 | `setup` | The installer |
