@@ -1860,7 +1860,7 @@ component TorrentsPage inherits Rectangle {
                 mouse-cursor: pointer;
                 clicked => { TorrentBox.sort-by(1); }
                 pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.menu-x = clamp(self.absolute-position.x + self.mouse-x - root.absolute-position.x, 8px, max(8px, root.width - 208px)); root.menu-y = clamp(self.absolute-position.y + self.mouse-y - root.absolute-position.y, 8px, max(8px, root.height - 190px)); col-menu.show(); } }
-                Text { text: TorrentBox.sort-col == 1 ? (TorrentBox.sort-asc ? "Name ▲" : "Name ▼") : "Name"; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; }
+                Text { text: TorrentBox.sort-col == 1 ? (TorrentBox.sort-asc ? "Name ▲" : "Name ▼") : "Name"; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: left; }
             }
             if root.show-size: ColGrip { target <=> root.col-size; reset-to: 84px; }
             if root.show-size: TouchArea {

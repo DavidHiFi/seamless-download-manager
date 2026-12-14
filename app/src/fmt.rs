@@ -48,6 +48,20 @@ pub fn when(ms: i64) -> String {
     }
 }
 
+/// A search result's date. Plugins usually send epoch seconds (or milliseconds);
+/// some send a ready date string, which is kept as it is.
+pub fn search_date(raw: &str) -> String {
+    let text = raw.trim();
+    if let Ok(n) = text.parse::<i64>() {
+        // 2001 onwards in seconds, or any millisecond stamp.
+        if n >= 1_000_000_000 {
+            let ms = if n >= 100_000_000_000 { n } else { n * 1000 };
+            return when(ms);
+        }
+    }
+    text.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,5 +79,17 @@ mod tests {
         assert_eq!(eta(42), "42s");
         assert_eq!(eta(125), "2m 05s");
         assert_eq!(eta(7_260), "2h 01m");
+    }
+
+    #[test]
+    fn search_dates_read_well() {
+        // Epoch seconds become a short date, not a raw number.
+        assert!(!search_date("1586264520").starts_with("1586"));
+        // Milliseconds work too.
+        assert_eq!(search_date("1586264520000"), search_date("1586264520"));
+        // A ready string, an empty value and a zero stay as they are.
+        assert_eq!(search_date("2020-04-07"), "2020-04-07");
+        assert_eq!(search_date(""), "");
+        assert_eq!(search_date("0"), "0");
     }
 }

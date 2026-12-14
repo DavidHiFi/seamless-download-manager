@@ -1162,7 +1162,7 @@ fn wire_torrents(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>
                     seeders: if r.seeders >= 0 { r.seeders.to_string().into() } else { "?".into() },
                     leechers: if r.leechers >= 0 { r.leechers.to_string().into() } else { "?".into() },
                     site: r.engine.as_str().into(),
-                    date: r.pub_date.as_str().into(),
+                    date: fmt::search_date(&r.pub_date).into(),
                     magnet: r.link.as_str().into(),
                     desc_link: r.desc_link.as_str().into(),
                     info_hash: r.info_hash.as_str().into(),
