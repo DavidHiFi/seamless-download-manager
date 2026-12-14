@@ -386,6 +386,88 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../payload.rs"]
+mod payload;
+
+#[cfg(test)]
+mod payload_tests {
+    use super::payload::{release_dir, usable};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    const FILES: [&str; 2] = ["seamless-download-manager.exe", "sdm-host.exe"];
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sdm-payload-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn programs(dir: &Path) {
+        fs::create_dir_all(dir).unwrap();
+        for f in FILES {
+            fs::write(dir.join(f), b"MZ program").unwrap();
+        }
+    }
+
+    #[test]
+    fn finds_the_programs_with_the_older_build_layout() {
+        let root = scratch("old");
+        programs(&root.join("release"));
+        let out = root.join("release/build/sdm-setup-0123abcd/out");
+        assert_eq!(release_dir(&out), root.join("release"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn finds_the_programs_with_the_newer_build_layout() {
+        // Cargo 1.100 on Warden: target/release/build/sdm-setup/<hash>/out. Three
+        // folders up is target/release/build, which never holds the programs.
+        let root = scratch("new");
+        programs(&root.join("release"));
+        let out = root.join("release/build/sdm-setup/00c5cc560208e7c5/out");
+        assert_eq!(release_dir(&out), root.join("release"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_farther_folder_named_build_is_never_used() {
+        // Old programs in C:\dist and a target under C:\dist\build: only the
+        // profile folder right above the nearest build folder counts.
+        let root = scratch("named");
+        programs(&root);
+        let target = root.join("build/target");
+        let out = target.join("release/build/sdm-setup/abcd/out");
+        assert_eq!(release_dir(&out), target.join("release"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_cross_build_uses_its_own_target_folder() {
+        let root = scratch("cross");
+        programs(&root.join("release"));
+        let out = root.join("aarch64-pc-windows-msvc/release/build/sdm-setup/abcd/out");
+        assert_eq!(release_dir(&out), root.join("aarch64-pc-windows-msvc/release"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_empty_or_missing_program_is_not_a_payload() {
+        let root = scratch("usable");
+        let empty = root.join("empty.exe");
+        fs::write(&empty, b"").unwrap();
+        let full = root.join("full.exe");
+        fs::write(&full, b"MZ").unwrap();
+        assert!(!usable(&empty));
+        assert!(!usable(&root.join("missing.exe")));
+        assert!(!usable(&root));
+        assert!(usable(&full));
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

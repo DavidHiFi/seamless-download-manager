@@ -3,6 +3,7 @@
 mod cli;
 mod extras;
 mod fmt;
+mod inbox;
 mod tray;
 mod win;
 
@@ -51,7 +52,8 @@ struct View {
 /// Flags and hand-offs written by the background threads, read by the window timer.
 struct Shared {
     dirty: std::sync::atomic::AtomicU8,
-    browser_add: Mutex<Option<AddRequest>>,
+    /// Add requests from the browser, the API and the search resolver, shown in turn.
+    browser_add: inbox::AddInbox,
     probe_gen: AtomicU64,
     quitting: AtomicBool,
     /// A queue that ended with a power step, picked up by the window timer.
@@ -82,6 +84,9 @@ fn main() -> Result<()> {
     };
 
     let manager = Manager::open(dir.clone())?;
+    // Before the API is up: a browser batch sent while this window starts, or
+    // one bigger than the event channel, waits in the manager for the window.
+    manager.keep_add_requests();
     let api = rt.block_on(sdm_api::serve(manager.clone()));
     let (api_up, api_text) = match &api {
         Ok(handle) => (true, format!("Listening on port {}.", handle.port())),
@@ -111,7 +116,7 @@ fn main() -> Result<()> {
 
     let shared = Arc::new(Shared {
         dirty: std::sync::atomic::AtomicU8::new(LIST_DIRTY | QUEUES_DIRTY | SETTINGS_DIRTY),
-        browser_add: Mutex::new(None),
+        browser_add: inbox::AddInbox::default(),
         probe_gen: AtomicU64::new(0),
         quitting: AtomicBool::new(false),
         power: Mutex::new(None),
@@ -196,10 +201,17 @@ fn main() -> Result<()> {
             if flags != 0 {
                 refresh(&app, &mut view.borrow_mut());
             }
-            let pending = shared.browser_add.lock().ok().and_then(|mut slot| slot.take());
+            // One at a time: a request waits while the add box is open, so a batch
+            // of links never replaces the one on screen or the user's edits to it.
+            let box_open = app.global::<AddBox>().get_open();
+            let pending = shared.browser_add.next(box_open);
             if let Some(req) = pending {
                 show_window(&app, &view);
                 open_add(&app, &view, &shared, Some(req));
+            } else if box_open && shared.browser_add.has_waiting() && !app.window().is_visible() {
+                // The window went to the tray with a link still in its add box:
+                // bring it back so that link, and then the waiting ones, are seen.
+                show_window(&app, &view);
             }
             let power = shared.power.lock().ok().and_then(|mut slot| slot.take());
             if let Some((queue, action)) = power {
@@ -268,6 +280,10 @@ async fn wake_running_copy(dir: &std::path::Path, link: Option<String>) {
 fn listen(manager: &Arc<Manager>, shared: Arc<Shared>, weak: slint::Weak<AppWindow>) {
     let mut events = manager.subscribe();
     let manager = manager.clone();
+    // Links the browser sent before this listened.
+    for req in manager.take_add_requests() {
+        shared.browser_add.push(req);
+    }
     tokio::spawn(async move {
         use tokio::sync::broadcast::error::RecvError;
         loop {
@@ -281,9 +297,11 @@ fn listen(manager: &Arc<Manager>, shared: Arc<Shared>, weak: slint::Weak<AppWind
                 Ok(ManagerEvent::SettingsChanged) => {
                     shared.dirty.fetch_or(SETTINGS_DIRTY | LIST_DIRTY, Ordering::SeqCst);
                 }
-                Ok(ManagerEvent::AddRequested(req)) => {
-                    if let Ok(mut slot) = shared.browser_add.lock() {
-                        *slot = Some(*req);
+                // The event only wakes this up: the links wait in the manager,
+                // so a burst bigger than the event channel loses none.
+                Ok(ManagerEvent::AddRequested(_)) => {
+                    for req in manager.take_add_requests() {
+                        shared.browser_add.push(req);
                     }
                 }
                 Ok(ManagerEvent::ShowRequested) => {
@@ -306,6 +324,9 @@ fn listen(manager: &Arc<Manager>, shared: Arc<Shared>, weak: slint::Weak<AppWind
                 }
                 Err(RecvError::Lagged(_)) => {
                     shared.dirty.fetch_or(LIST_DIRTY | QUEUES_DIRTY, Ordering::SeqCst);
+                    for req in manager.take_add_requests() {
+                        shared.browser_add.push(req);
+                    }
                 }
                 Err(RecvError::Closed) => break,
             }
@@ -845,7 +866,11 @@ fn run_action(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>, n
         }
         "add" | "paste" => {
             show_window(app, view);
-            open_add(app, view, shared, None);
+            // An open add box may hold a browser link already taken from the
+            // waiting list: keep it rather than replace it with the clipboard.
+            if !app.global::<AddBox>().get_open() {
+                open_add(app, view, shared, None);
+            }
         }
         "batch" => {
             show_window(app, view);
@@ -1301,7 +1326,8 @@ fn wire_torrents(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>
                     suggested_name: Some(hit.name),
                     ..AddRequest::default()
                 };
-                open_add(&app, &view, &shared, Some(req));
+                // In turn with browser links: never over an add box in use.
+                shared.browser_add.push(req);
                 return;
             }
             let manager = view.borrow().manager.clone();
@@ -1320,9 +1346,7 @@ fn wire_torrents(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>
                             suggested_name: Some(hit.name),
                             ..AddRequest::default()
                         };
-                        if let Ok(mut slot) = shared.browser_add.lock() {
-                            *slot = Some(req);
-                        }
+                        shared.browser_add.push(req);
                     }
                     Err(e) => {
                         if let Ok(mut slot) = shared.notice.lock() {
@@ -1586,8 +1610,10 @@ fn wire_add(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>) {
             let add = app.global::<AddBox>();
             let url = add.get_url().trim().to_string();
             let (manager, base, queue_id) = {
-                let mut v = view.borrow_mut();
-                let base = v.pending_add.take().filter(|r| r.url == url).unwrap_or_default();
+                let v = view.borrow_mut();
+                // Kept until the add works: after a failed add or the one-time video
+                // helper download, Add again still carries the browser's headers.
+                let base = v.pending_add.clone().filter(|r| r.url == url).unwrap_or_default();
                 (v.manager.clone(), base, v.queue_ids.get(add.get_queue_index().max(0) as usize).copied())
             };
             let name = add.get_name().trim().to_string();
@@ -1641,6 +1667,7 @@ fn wire_add(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>) {
             }
             match manager.add(req) {
                 Ok(_) => {
+                    view.borrow_mut().pending_add = None;
                     shared.probe_gen.fetch_add(1, Ordering::SeqCst);
                     add.set_open(false);
                     toast(&app, &view, if start_now { "Downloading" } else { "Added to the queue" }, 1);

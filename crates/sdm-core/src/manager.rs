@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -360,6 +360,10 @@ pub struct Manager {
     rt: tokio::runtime::Handle,
     limiter: Arc<SpeedLimiter>,
     awake: KeepAwake,
+    /// Browser add requests not taken yet, kept once a window asked for them
+    /// (`keep_add_requests`). The event channel holds only 1024 events and
+    /// none from before a listener subscribed, so it only wakes the window.
+    add_requests: Mutex<Option<VecDeque<AddRequest>>>,
 }
 
 impl Manager {
@@ -415,7 +419,16 @@ impl Manager {
             no_space: HashMap::new(),
             last_cleanup: None,
         };
-        let manager = Arc::new(Manager { data_dir, store, state: Mutex::new(state), events, rt, limiter, awake: KeepAwake::new() });
+        let manager = Arc::new(Manager {
+            data_dir,
+            store,
+            state: Mutex::new(state),
+            events,
+            rt,
+            limiter,
+            awake: KeepAwake::new(),
+            add_requests: Mutex::new(None),
+        });
         Self::spawn_ticker(&manager);
         Ok(manager)
     }
@@ -784,7 +797,25 @@ impl Manager {
     }
 
     pub fn request_add(&self, req: AddRequest) {
+        if let Some(kept) = self.add_requests.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            kept.push_back(req.clone());
+        }
         self.emit(ManagerEvent::AddRequested(Box::new(req)));
+    }
+
+    /// Keep every add request from now on until `take_add_requests` takes it,
+    /// so none is lost before the window listens or when a burst outruns the
+    /// event channel. Only for a front end that takes them.
+    pub fn keep_add_requests(&self) {
+        self.add_requests.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(VecDeque::new);
+    }
+
+    /// The add requests kept so far, oldest first. Each is taken once.
+    pub fn take_add_requests(&self) -> Vec<AddRequest> {
+        match self.add_requests.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            Some(kept) => kept.drain(..).collect(),
+            None => Vec::new(),
+        }
     }
 
     /// Records a file the browser already finished, without downloading it again.
@@ -1598,6 +1629,29 @@ mod tests {
 
     fn req(url: &str) -> AddRequest {
         AddRequest { url: url.into(), ..Default::default() }
+    }
+
+    #[tokio::test]
+    async fn kept_add_requests_outlast_the_event_channel() {
+        let (_dir, m) = open().await;
+        // Not asked for: nothing is kept, the event alone goes out.
+        m.request_add(req("https://example.com/0.zip"));
+        assert!(m.take_add_requests().is_empty());
+        // Asked for, with nobody listening yet and more than the channel holds.
+        m.keep_add_requests();
+        for n in 1..=1500 {
+            m.request_add(req(&format!("https://example.com/{n}.zip")));
+        }
+        let urls: Vec<String> = m.take_add_requests().into_iter().map(|r| r.url).collect();
+        assert_eq!(urls.len(), 1500);
+        assert_eq!(urls[0], "https://example.com/1.zip");
+        assert_eq!(urls[1499], "https://example.com/1500.zip");
+        assert!(m.take_add_requests().is_empty(), "each request is taken once");
+        // A listener still gets the wake-up event with the request in it.
+        let mut rx = m.subscribe();
+        m.request_add(req("https://example.com/late.zip"));
+        assert!(matches!(rx.try_recv(), Ok(ManagerEvent::AddRequested(r)) if r.url.ends_with("late.zip")));
+        assert_eq!(m.take_add_requests().len(), 1);
     }
 
     #[tokio::test]
