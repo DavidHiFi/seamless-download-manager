@@ -5,17 +5,24 @@ export const HOST = 'com.seamless.download_manager';
 export const DEFAULT_PORT = 15161;
 
 const PING_MS = 500;
-const ADD_MS = 2000;
-const WAKE_MS = 12000;
 const CONFIG_MS = 2000;
-const HANDOFF_MS = 10000;
 const HOST_RETRY_MS = 60000;
+// An add or a handoff changes the app, so it is never raced against a short
+// timer and sent again. Once sdm-host has read one it carries it through on
+// its own: up to 10 s to start the app, then its POST (2 s to connect, 10 s
+// to write, 30 s to read the answer; host/src/main.rs and host/src/http.rs).
+// Give a cold start time to finish. A lost reply does not establish whether the app accepted the batch.
+const HOST_MUTATION_MS = 60000;
+// The same read time sdm-host itself gives the app's /add and /v1/handoff.
+const HTTP_MUTATION_MS = 30000;
 
 const MSG = {
   stopped: 'Seamless is not running. Open it and try again.',
   noHost: 'The Seamless helper is not installed yet. Open Seamless once so it can set itself up, then try again.',
   key: 'Seamless refused the key. Clear the key box in the extension settings to use the automatic one.',
   slow: 'Seamless did not answer in time. Open it and try again.',
+  // It has the request, so it may still arrive: sending it again could add it twice.
+  unconfirmed: 'Seamless did not confirm this request. It may still arrive. Check Seamless before trying again.',
   refused: 'Seamless refused this download.'
 };
 
@@ -45,7 +52,10 @@ async function nativeCall(action, payload, ms) {
       throw new ProtocolError('no-host', MSG.noHost);
     }
     if (String(error?.message) === 'timeout') throw new ProtocolError('slow', MSG.slow);
-    throw new ProtocolError('native', MSG.stopped);
+    if (/failed to start native messaging host/i.test(String(error?.message || error))) {
+      throw new ProtocolError('not-started', MSG.stopped);
+    }
+    throw new ProtocolError('native', MSG.unconfirmed);
   }
   if (!reply || reply.ok !== true) {
     throw new ProtocolError('refused', typeof reply?.error === 'string' && reply.error ? reply.error : MSG.refused);
@@ -183,43 +193,36 @@ export async function test({ port, key } = {}) {
   }
 }
 
-export async function add(items, flags) {
+// Only a missing host or failure to start proves that the host did not act.
+// A communication error may mean its reply was lost after it accepted the batch.
+// In that case the browser can keep its download, but do not post another copy.
+async function mutate(action, path, body) {
   const options = await loadOptions();
-  const body = { items, options: { silentAdd: Boolean(flags.silentAdd), silentStart: Boolean(flags.silentAdd && flags.silentStart) } };
   let nativeError = null;
   if (!hasOverride(options)) {
     try {
-      await nativeCall('add', body, WAKE_MS);
+      await nativeCall(action, body, HOST_MUTATION_MS);
       return { ok: true, via: 'native' };
     } catch (error) {
+      if (error.kind === 'slow') return failure(new ProtocolError('slow', MSG.unconfirmed));
+      if (!['no-host', 'not-started'].includes(error.kind)) return failure(error);
       nativeError = error;
-      if (error.kind === 'refused') return failure(error);
     }
   }
   try {
-    await httpWithRefresh(options, 'POST', '/add', body, ADD_MS);
+    await httpWithRefresh(options, 'POST', path, body, HTTP_MUTATION_MS);
     return { ok: true, via: 'http' };
   } catch (error) {
+    if (error.kind === 'slow') return failure(new ProtocolError('slow', MSG.unconfirmed));
     return failure(nativeError && nativeError.kind !== 'no-host' && error.kind === 'down' ? nativeError : error);
   }
 }
 
+export async function add(items, flags) {
+  const body = { items, options: { silentAdd: Boolean(flags.silentAdd), silentStart: Boolean(flags.silentAdd && flags.silentStart) } };
+  return mutate('add', '/add', body);
+}
+
 export async function handoff(payload) {
-  const options = await loadOptions();
-  let nativeError = null;
-  if (!hasOverride(options)) {
-    try {
-      await nativeCall('handoff', payload, HANDOFF_MS);
-      return { ok: true, via: 'native' };
-    } catch (error) {
-      nativeError = error;
-      if (error.kind === 'refused') return failure(error);
-    }
-  }
-  try {
-    await httpWithRefresh(options, 'POST', '/v1/handoff', payload, HANDOFF_MS);
-    return { ok: true, via: 'http' };
-  } catch (error) {
-    return failure(nativeError && nativeError.kind !== 'no-host' && error.kind === 'down' ? nativeError : error);
-  }
+  return mutate('handoff', '/v1/handoff', payload);
 }

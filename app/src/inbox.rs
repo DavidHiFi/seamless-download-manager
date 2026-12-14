@@ -96,4 +96,79 @@ mod tests {
         }
         assert_eq!(count, 500);
     }
+
+    #[test]
+    fn a_cancelled_link_is_not_shown_again_and_the_burst_behind_it_keeps_its_order() {
+        let inbox = AddInbox::default();
+        inbox.push(link("first"));
+        assert_eq!(inbox.next(false).unwrap().url, "first"); // the box opens with it
+        // A "Download selected links" burst of 500 lands while that box is open.
+        for i in 0..500 {
+            inbox.push(link(&i.to_string()));
+        }
+        for _ in 0..3 {
+            assert!(inbox.next(true).is_none(), "nothing replaces the open box");
+        }
+        // Cancel "first". After that each box is closed by Cancel or by a successful Add:
+        // the inbox sees the same thing (the box closed), and the next link shows once.
+        let mut shown = Vec::new();
+        let mut open = false;
+        for _ in 0..2000 {
+            if open {
+                open = false;
+                continue;
+            }
+            match inbox.next(open) {
+                Some(req) => {
+                    shown.push(req.url);
+                    open = true;
+                }
+                None => break,
+            }
+        }
+        let want: Vec<String> = (0..500).map(|i| i.to_string()).collect();
+        assert_eq!(shown, want, "each waiting link once, oldest first, never 'first' again");
+        assert!(!inbox.has_waiting());
+    }
+
+    #[test]
+    fn links_arriving_while_boxes_open_and_close_on_another_thread_each_show_once() {
+        let inbox = Arc::new(AddInbox::default());
+        let senders: Vec<_> = (0..4)
+            .map(|t| {
+                let inbox = inbox.clone();
+                std::thread::spawn(move || {
+                    for i in 0..250 {
+                        inbox.push(link(&format!("{t}/{i}")));
+                        if i % 7 == 0 {
+                            std::thread::yield_now();
+                        }
+                    }
+                })
+            })
+            .collect();
+        // The window thread drains at the same time: open, a few ticks while open, close.
+        let mut last = [-1i64; 4];
+        let mut count = 0;
+        let mut spins = 0u64;
+        while count < 1000 {
+            spins += 1;
+            assert!(spins < 50_000_000, "links went missing: {count} of 1000 shown");
+            let Some(req) = inbox.next(false) else {
+                std::thread::yield_now();
+                continue;
+            };
+            assert!(inbox.next(true).is_none(), "a second box opened over {}", req.url);
+            let (t, i) = req.url.split_once('/').unwrap();
+            let (t, i): (usize, i64) = (t.parse().unwrap(), i.parse().unwrap());
+            assert_eq!(i, last[t] + 1, "sender {t}: a link was skipped, repeated or reordered");
+            last[t] = i;
+            count += 1;
+        }
+        for s in senders {
+            s.join().unwrap();
+        }
+        assert!(inbox.next(false).is_none(), "a link showed twice or appeared from nowhere");
+        assert_eq!(last, [249; 4]);
+    }
 }
