@@ -16,7 +16,7 @@ def fetch_source(search_url):
         with open(cache, encoding='utf-8') as f:
             return f.read()
     body = json.dumps({'cmd': 'request.get', 'url': search_url, 'maxTimeout': 90000}).encode()
-    req = urllib.request.Request('http://127.0.0.1:8191/v1', body, {'Content-Type': 'application/json'})
+    req = urllib.request.Request(os.environ.get('SDM_FLARESOLVERR_URL', 'http://127.0.0.1:8191/v1'), body, {'Content-Type': 'application/json'})
     page = json.loads(urllib.request.urlopen(req, timeout=120).read())['solution']['response']
     m = re.search(r'<pre[^>]*>(.*)</pre>', page, re.S)
     text = html.unescape(m.group(1) if m else page)

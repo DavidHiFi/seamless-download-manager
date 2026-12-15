@@ -97,7 +97,7 @@ class yts(object):
     """
 
     url = "https://yts.bz/"
-    api_url = " https://movies-api.accel.li/api/v2/list_movies.json?"
+    api_url = "https://movies-api.accel.li/api/v2/list_movies.json?"
     name = "YTS"
     supported_categories = {"all": "0", "movies": "1"}
 

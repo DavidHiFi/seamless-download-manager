@@ -136,7 +136,14 @@ def import_engine(engine_module_name: EngineModuleName) -> Optional[type[Engine]
     try:
         # import engines.[engine_module_name]
         engine_module = importlib.import_module(f"engines.{engine_module_name}")
-        engine_class = getattr(engine_module, engine_module_name)
+        # Local change: some engines name the class differently from the file
+        # (rutor.py defines Rutor), so fall back to a case-insensitive match.
+        engine_class = getattr(engine_module, engine_module_name, None)
+        if engine_class is None:
+            for attr in dir(engine_module):
+                if attr.lower() == engine_module_name.lower() and isinstance(getattr(engine_module, attr), type):
+                    engine_class = getattr(engine_module, attr)
+                    break
     except Exception:  # noqa: BLE001, S110
         pass
 
