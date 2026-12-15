@@ -4,3 +4,5 @@ docs/audit/.analyze.log
 extension/keys/
 *.pem
 __pycache__/
+plugins/nova3/engines/prowlarr.json
+plugins/nova3/engines/jackett.json
