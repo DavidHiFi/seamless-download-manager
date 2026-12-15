@@ -127,6 +127,7 @@ pub(crate) async fn run(
 
     let mut cmd = Command::new(&ytdlp);
     cmd.args(&args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).stdin(std::process::Stdio::null());
+    cmd.kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 

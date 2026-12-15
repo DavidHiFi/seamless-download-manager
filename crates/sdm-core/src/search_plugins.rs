@@ -583,8 +583,9 @@ pub async fn search(
             .filter(|p| p.kind == "nova3")
             .map(|p| (p.url.trim_end_matches('/').to_ascii_lowercase(), (p.id.clone(), p.name.clone())))
             .collect();
+        let flare_url = settings.flaresolverr_url.clone();
         tasks.push(tokio::spawn(async move {
-            run_nova3(&data_dir_c, &py_cfg, &nova_plugins, &cat, &q, timeout_secs, &plugin_map).await
+            run_nova3(&data_dir_c, &py_cfg, &nova_plugins, &cat, &q, timeout_secs, &plugin_map, &flare_url).await
         }));
     }
 
@@ -695,6 +696,26 @@ pub async fn search(
     Ok(SearchResponse { hits: all_hits, statuses })
 }
 
+/// The FlareSolverr settings value as the endpoint the repack plugins POST to.
+fn flaresolverr_endpoint(url: &str) -> Option<String> {
+    let u = url.trim().trim_end_matches('/');
+    if u.is_empty() {
+        None
+    } else if u.ends_with("/v1") {
+        Some(u.to_string())
+    } else {
+        Some(format!("{u}/v1"))
+    }
+}
+
+/// The saved FlareSolverr address, read without going through a full Settings load
+/// (which can write a fresh key back). Used on the download-resolve path.
+fn flaresolverr_from_settings(data_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(data_dir.join("settings.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    flaresolverr_endpoint(v.get("search")?.get("flaresolverr_url")?.as_str()?)
+}
+
 async fn run_nova3(
     data_dir: &Path,
     configured_py: &str,
@@ -703,6 +724,7 @@ async fn run_nova3(
     query: &str,
     timeout_secs: u64,
     plugin_map: &HashMap<String, (String, String)>,
+    flaresolverr_url: &str,
 ) -> (Vec<SearchHit>, Vec<SiteStatus>) {
     let Some(python) = find_python(data_dir, configured_py) else {
         return (
@@ -739,7 +761,13 @@ async fn run_nova3(
     for word in query.split_whitespace() {
         cmd.arg(word);
     }
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Stderr is discarded: piped but never read, a chatty plugin would fill the pipe
+    // buffer, block, and stall the whole search until timeout.
+    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.kill_on_drop(true);
+    if let Some(endpoint) = flaresolverr_endpoint(flaresolverr_url) {
+        cmd.env("SDM_FLARESOLVERR_URL", endpoint);
+    }
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
@@ -1122,10 +1150,15 @@ pub async fn resolve_download(
         .arg(trimmed)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    cmd.kill_on_drop(true);
+    if let Some(endpoint) = flaresolverr_from_settings(data_dir) {
+        cmd.env("SDM_FLARESOLVERR_URL", endpoint);
+    }
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let output = tokio::time::timeout(Duration::from_secs(180), cmd.output())
+    let mut child = cmd.spawn().context("Could not run the plugin download helper.")?;
+    let output = tokio::time::timeout(Duration::from_secs(180), child.wait_with_output())
         .await
         .map_err(|_| anyhow!("Timed out waiting for the plugin to prepare that download."))?
         .context("Could not run the plugin download helper.")?;

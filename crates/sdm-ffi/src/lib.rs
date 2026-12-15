@@ -110,24 +110,8 @@ fn take_over_from_app(rt: &tokio::runtime::Runtime, dir: &Path) -> Option<Instan
             return Some(i);
         }
     }
-    // The app did not answer, so it is stuck. The database is crash-safe; end it and take over.
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = std::process::Command::new("taskkill")
-            .args(["/F", "/IM", "seamless-download-manager.exe"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
-    }
-    for _ in 0..20 {
-        std::thread::sleep(Duration::from_millis(250));
-        if let Some(i) = claim_instance() {
-            return Some(i);
-        }
-    }
+    // The app did not answer. Nothing here force-kills it: the caller gets the
+    // "app would not let go" result and the user closes it from the tray instead.
     None
 }
 
@@ -138,10 +122,7 @@ fn listen(manager: &Arc<Manager>, inbox: Arc<Mutex<Inbox>>) {
         use tokio::sync::broadcast::error::RecvError;
         loop {
             let event = events.recv().await;
-            let mut b = match inbox.lock() {
-                Ok(b) => b,
-                Err(_) => break,
-            };
+            let mut b = inbox.lock().unwrap_or_else(|e| e.into_inner());
             match event {
                 Ok(ManagerEvent::Added(_) | ManagerEvent::Changed(_) | ManagerEvent::Removed(_) | ManagerEvent::Progress { .. }) => b.rev += 1,
                 Ok(ManagerEvent::QueuesChanged) => {
@@ -311,11 +292,11 @@ where
     F: std::future::Future<Output = Result<Value, String>> + Send + 'static,
 {
     let job = NEXT_JOB.fetch_add(1, Ordering::Relaxed);
-    core.jobs.lock().unwrap().insert(job, Job::Running);
+    core.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(job, Job::Running);
     let jobs = core.jobs.clone();
     core.rt.spawn(async move {
         let out = fut.await;
-        jobs.lock().unwrap().insert(job, Job::Done(out));
+        jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(job, Job::Done(out));
     });
     json!({ "job": job })
 }
@@ -334,7 +315,7 @@ fn command(core: &Core, req: &Value) -> Result<Value> {
         }),
         "poll" => {
             let since = req.get("rev").and_then(Value::as_u64);
-            let mut b = core.inbox.lock().unwrap();
+            let mut b = core.inbox.lock().unwrap_or_else(|e| e.into_inner());
             let mut out = json!({
                 "rev": b.rev,
                 "queues_rev": b.queues_rev,
@@ -560,7 +541,7 @@ fn command(core: &Core, req: &Value) -> Result<Value> {
         }
         "job" => {
             let job = arg(req, "job")?.as_u64().ok_or_else(|| anyhow!("\"job\" must be a number"))?;
-            let mut jobs = core.jobs.lock().unwrap();
+            let mut jobs = core.jobs.lock().unwrap_or_else(|e| e.into_inner());
             match jobs.get(&job) {
                 None => bail!("no job {job}"),
                 Some(Job::Running) => json!({ "done": false }),

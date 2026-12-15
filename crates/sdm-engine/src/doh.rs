@@ -49,7 +49,7 @@ impl Inner {
     }
 
     async fn lookup(self: Arc<Self>, host: String) -> Result<Vec<IpAddr>, BoxError> {
-        if let Some((until, ips)) = self.cache.lock().unwrap().get(&host)
+        if let Some((until, ips)) = self.cache.lock().unwrap_or_else(|e| e.into_inner()).get(&host)
             && *until > Instant::now()
         {
             return Ok(ips.clone());
@@ -73,7 +73,7 @@ impl Inner {
             return Err(error.unwrap_or_else(|| format!("no address found for {host}").into()));
         }
         let until = Instant::now() + Duration::from_secs(u64::from(ttl.clamp(MIN_TTL, MAX_TTL)));
-        self.cache.lock().unwrap().insert(host, (until, ips.clone()));
+        self.cache.lock().unwrap_or_else(|e| e.into_inner()).insert(host, (until, ips.clone()));
         Ok(ips)
     }
 }

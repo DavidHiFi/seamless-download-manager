@@ -441,12 +441,18 @@ impl Settings {
         Ok(settings)
     }
 
-    /// Pretty JSON through a temp file and a rename.
+    /// Pretty JSON through a temp file and a rename. Saves are serialised and each
+    /// one writes its own temp file, so two threads saving at once cannot interleave
+    /// writes on one temp file or rename each other's work away.
     pub fn save(&self, path: &Path) -> Result<()> {
+        static SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let tmp = path.with_extension("json.tmp");
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = path.with_extension(format!("json.tmp-{}-{n}", std::process::id()));
         fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
         fs::rename(&tmp, path).context("could not replace settings.json")?;
         Ok(())

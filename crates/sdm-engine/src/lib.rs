@@ -212,7 +212,7 @@ pub struct ResumeState {
 
 impl ResumeState {
     pub fn downloaded(&self) -> u64 {
-        self.parts.iter().map(|p| p.current - p.from).sum()
+        self.parts.iter().map(|p| p.current.saturating_sub(p.from)).sum()
     }
 }
 

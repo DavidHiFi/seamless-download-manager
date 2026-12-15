@@ -1127,6 +1127,28 @@ impl Manager {
     }
 
     fn on_event(self: &Arc<Self>, id: i64, event: Event, last_save: &mut Instant) -> Option<Option<ResumeState>> {
+        // A promised digest is checked before the lock is taken: hashing a whole file
+        // under it would freeze the window and stall every other call for seconds.
+        if let Event::Completed(done) = &event {
+            let expected = self.lock().items.get(&id).and_then(|i| i.checksum.clone());
+            if let Some(expected) = expected {
+                if let Err(e) = checksum::verify_file(&done.path, &expected) {
+                    // A promised digest that does not match means wrong bytes: keep nothing.
+                    let _ = std::fs::remove_file(&done.path);
+                    let mut st = self.lock();
+                    self.finish_locked(&mut st, id, |item| {
+                        item.status = Status::Failed;
+                        item.error = Some(e.to_string());
+                        item.resume = None;
+                        item.size = Some(done.size);
+                        item.downloaded = 0;
+                        item.date_finished = Some(now_ms());
+                    });
+                    self.emit(ManagerEvent::Done { id, ok: false });
+                    return Some(None);
+                }
+            }
+        }
         let mut st = self.lock();
         let st = &mut *st;
         if !st.items.contains_key(&id) {
@@ -1241,22 +1263,7 @@ impl Manager {
                 Some(None)
             }
             Event::Completed(done) => {
-                // A promised digest that does not match means wrong bytes: keep nothing.
-                if let Some(expected) = st.items.get(&id).and_then(|i| i.checksum.clone())
-                    && let Err(e) = checksum::verify_file(&done.path, &expected)
-                {
-                    let _ = std::fs::remove_file(&done.path);
-                    self.finish_locked(st, id, |item| {
-                        item.status = Status::Failed;
-                        item.error = Some(e.to_string());
-                        item.resume = None;
-                        item.size = Some(done.size);
-                        item.downloaded = 0;
-                        item.date_finished = Some(now_ms());
-                    });
-                    self.emit(ManagerEvent::Done { id, ok: false });
-                    return Some(None);
-                }
+                // Any promised digest was already verified above, outside the lock.
                 let mut queues_changed = Vec::new();
                 for queue in st.queues.iter_mut().filter(|q| q.items.contains(&id)) {
                     queue.items.retain(|i| *i != id);
@@ -1305,12 +1312,14 @@ impl Manager {
     /// Saves only where the main window was. Quiet on purpose: a failed write must not
     /// nag over an app that otherwise runs, and the next close tries again.
     pub fn save_window_rect(&self, rect: WindowRect) {
-        let mut s = self.lock().settings.clone();
-        if s.window == Some(rect) {
+        // Mutate the live settings under the lock, like save_sidebar: saving a clone
+        // taken earlier would silently revert anything saved in between.
+        let mut st = self.lock();
+        if st.settings.window == Some(rect) {
             return;
         }
-        s.window = Some(rect);
-        let _ = s.save(&self.data_dir.join("settings.json"));
+        st.settings.window = Some(rect);
+        let _ = st.settings.save(&self.data_dir.join("settings.json"));
     }
 
     /// Saves only the sidebar's open state and width. Quiet like `save_window_rect`.
