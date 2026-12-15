@@ -596,6 +596,13 @@ component Sidebar inherits Rectangle {
     }
 }
 
+// A 1px column line, shared by both lists' headers and rows.
+component ColumnLine inherits Rectangle {
+    width: 1px;
+    vertical-stretch: 1;
+    background: Mocha.surface0.with-alpha(0.55);
+}
+
 component ListHeader inherits Rectangle {
     in property <bool> show-size;
     in property <bool> show-speed;
@@ -1601,13 +1608,6 @@ component KindChip inherits Rectangle {
     HoverEdge { border-radius: root.border-radius; lit: ta.has-hover && !ta.pressed; }
     PressEdge { border-radius: root.border-radius; lit: ta.pressed; }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.picked(); } }
-}
-
-// A 1px column line, the same one the downloads list draws between its columns.
-component ColumnLine inherits Rectangle {
-    width: 1px;
-    vertical-stretch: 1;
-    background: Mocha.surface0.with-alpha(0.55);
 }
 
 component TorrentRow inherits Rectangle {
