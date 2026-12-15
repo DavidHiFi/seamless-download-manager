@@ -408,7 +408,7 @@ fn percent(d: &DownloadView) -> Option<u64> {
     d.size.filter(|s| *s > 0).map(|s| (d.downloaded.min(s) * 100) / s)
 }
 
-fn make_row(d: &DownloadView, selected: bool, categories: &[Category], decimal: bool) -> Row {
+fn make_row(d: &DownloadView, selected: bool, categories: &[Category], decimal: bool, now: &chrono::DateTime<chrono::Local>) -> Row {
     let pct = percent(d);
     let (status, tone) = match d.status {
         Status::Completed => ("Done".to_string(), 1),
@@ -443,7 +443,7 @@ fn make_row(d: &DownloadView, selected: bool, categories: &[Category], decimal: 
         show_progress: !finished && (running || d.downloaded > 0),
         speed: if running && d.speed > 0 { fmt::speed(d.speed, decimal).into() } else { SharedString::new() },
         eta: if running { d.eta_secs.map(fmt::eta).unwrap_or_default().into() } else { SharedString::new() },
-        added: fmt::when(d.date_added).into(),
+        added: fmt::when_at(d.date_added, now).into(),
         selected,
         running,
         finished,
@@ -490,14 +490,19 @@ fn refresh(app: &AppWindow, v: &mut View) {
         queue_order = Some(q.items.clone());
     }
     match &queue_order {
-        Some(order) => shown.sort_by_key(|d| order.iter().position(|i| *i == d.id).unwrap_or(usize::MAX)),
+        Some(order) => {
+            // One position map for the whole sort, not a linear scan per comparison.
+            let pos: std::collections::HashMap<i64, usize> = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+            shown.sort_by_key(|d| pos.get(&d.id).copied().unwrap_or(usize::MAX));
+        }
         None => shown.sort_by(|a, b| b.date_added.cmp(&a.date_added).then(b.id.cmp(&a.id))),
     }
 
     let present: HashSet<i64> = shown.iter().map(|d| d.id).collect();
     v.selected.retain(|id| present.contains(id));
 
-    let rows: Vec<Row> = shown.iter().map(|d| make_row(d, v.selected.contains(&d.id), &categories, decimal)).collect();
+    let now = chrono::Local::now();
+    let rows: Vec<Row> = shown.iter().map(|d| make_row(d, v.selected.contains(&d.id), &categories, decimal, &now)).collect();
     let same_ids = v.rows.row_count() == rows.len() && v.shown.iter().zip(&shown).all(|(a, b)| a.id == b.id);
     if same_ids {
         for (i, row) in rows.into_iter().enumerate() {
@@ -579,6 +584,7 @@ fn refresh(app: &AppWindow, v: &mut View) {
 fn refresh_queues(app: &AppWindow, v: &mut View) {
     let active: HashSet<i64> = v.manager.active_queue_ids().into_iter().collect();
     let all = v.manager.list();
+    let unfinished: HashSet<i64> = all.iter().filter(|d| d.status != Status::Completed).map(|d| d.id).collect();
     let list: Vec<QueueView> = v
         .manager
         .queues()
@@ -588,7 +594,7 @@ fn refresh_queues(app: &AppWindow, v: &mut View) {
             name: q.name.as_str().into(),
             max: q.max_concurrent.to_string().into(),
             running: active.contains(&q.id),
-            count: q.items.iter().filter(|id| all.iter().any(|d| d.id == **id && d.status != Status::Completed)).count() as i32,
+            count: q.items.iter().filter(|id| unfinished.contains(id)).count() as i32,
             days: ModelRc::new(VecModel::from(Weekday::ALL.iter().map(|d| q.schedule.days.contains(d)).collect::<Vec<_>>())),
             start_on: q.schedule.enabled_start,
             start: q.schedule.start.clone().unwrap_or_default().into(),
@@ -694,7 +700,8 @@ fn wire_list(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>) {
             let index = index as usize;
             let Some(id) = v.shown.get(index).map(|d| d.id) else { return };
             if shift {
-                let from = v.anchor.unwrap_or(index);
+                // The anchor can outlive the rows it pointed at when the list shrinks.
+                let from = v.anchor.unwrap_or(index).min(v.shown.len() - 1);
                 let (a, b) = if from <= index { (from, index) } else { (index, from) };
                 if !ctrl {
                     v.selected.clear();
@@ -1078,9 +1085,11 @@ fn wire_torrents(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>
     let shown_hits: Arc<Mutex<Vec<sdm_core::search_plugins::SearchHit>>> = Arc::new(Mutex::new(Vec::new()));
     let search_gen = Arc::new(AtomicU64::new(0));
 
+    let hits_model: Rc<RefCell<Option<Rc<VecModel<TorrentHit>>>>> = Rc::new(RefCell::new(None));
     let apply_view = {
         let raw_hits = raw_hits.clone();
         let shown_hits = shown_hits.clone();
+        let hits_model = hits_model.clone();
         let view = view.clone();
         Rc::new(move |app: &AppWindow| {
             let t = app.global::<TorrentBox>();
@@ -1090,9 +1099,10 @@ fn wire_torrents(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>
             let sort_asc = t.get_sort_asc();
             let decimal = is_decimal(view.borrow().manager.settings().size_unit);
 
-            let mut list: Vec<sdm_core::search_plugins::SearchHit> = raw_hits
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
+            let now = chrono::Local::now();
+            let raw = raw_hits.lock().unwrap_or_else(|e| e.into_inner());
+            let total = raw.len();
+            let mut list: Vec<&sdm_core::search_plugins::SearchHit> = raw
                 .iter()
                 .filter(|h| {
                     if min_seeds > 0 && h.seeders >= 0 && h.seeders < min_seeds {
@@ -1106,53 +1116,50 @@ fn wire_torrents(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>
                     }
                     true
                 })
-                .cloned()
                 .collect();
 
-            list.sort_by(|a, b| {
-                // Unknown counts (-1) always sort last, whichever way the column runs.
-                let directed = |x: i64, y: i64| if sort_asc { x.cmp(&y) } else { y.cmp(&x) };
-                match sort_col {
-                    1 => {
-                        let o = a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase());
-                        if sort_asc { o } else { o.reverse() }
-                    }
-                    2 => match (a.size < 0, b.size < 0) {
-                        (true, false) => std::cmp::Ordering::Greater,
-                        (false, true) => std::cmp::Ordering::Less,
-                        _ => directed(a.size, b.size),
-                    },
-                    3 => match (a.leechers < 0, b.leechers < 0) {
-                        (true, false) => std::cmp::Ordering::Greater,
-                        (false, true) => std::cmp::Ordering::Less,
-                        _ => directed(a.leechers, b.leechers),
-                    },
-                    4 => {
-                        let o = a.engine.to_ascii_lowercase().cmp(&b.engine.to_ascii_lowercase());
-                        if sort_asc { o } else { o.reverse() }
-                    }
-                    5 => {
-                        let o = a.pub_date.cmp(&b.pub_date);
-                        if sort_asc { o } else { o.reverse() }
-                    }
-                    _ => match (a.seeders < 0, b.seeders < 0) {
-                        (true, false) => std::cmp::Ordering::Greater,
-                        (false, true) => std::cmp::Ordering::Less,
-                        (true, true) => match (a.size < 0, b.size < 0) {
+            match sort_col {
+                1 if sort_asc => list.sort_by_cached_key(|h| h.name.to_ascii_lowercase()),
+                1 => list.sort_by_cached_key(|h| std::cmp::Reverse(h.name.to_ascii_lowercase())),
+                4 if sort_asc => list.sort_by_cached_key(|h| h.engine.to_ascii_lowercase()),
+                4 => list.sort_by_cached_key(|h| std::cmp::Reverse(h.engine.to_ascii_lowercase())),
+                _ => list.sort_by(|a, b| {
+                    // Unknown counts (-1) always sort last, whichever way the column runs.
+                    let directed = |x: i64, y: i64| if sort_asc { x.cmp(&y) } else { y.cmp(&x) };
+                    match sort_col {
+                        2 => match (a.size < 0, b.size < 0) {
                             (true, false) => std::cmp::Ordering::Greater,
                             (false, true) => std::cmp::Ordering::Less,
                             _ => directed(a.size, b.size),
                         },
-                        _ => directed(a.seeders, b.seeders).then_with(|| {
-                            match (a.size < 0, b.size < 0) {
+                        3 => match (a.leechers < 0, b.leechers < 0) {
+                            (true, false) => std::cmp::Ordering::Greater,
+                            (false, true) => std::cmp::Ordering::Less,
+                            _ => directed(a.leechers, b.leechers),
+                        },
+                        5 => {
+                            let o = a.pub_date.cmp(&b.pub_date);
+                            if sort_asc { o } else { o.reverse() }
+                        }
+                        _ => match (a.seeders < 0, b.seeders < 0) {
+                            (true, false) => std::cmp::Ordering::Greater,
+                            (false, true) => std::cmp::Ordering::Less,
+                            (true, true) => match (a.size < 0, b.size < 0) {
                                 (true, false) => std::cmp::Ordering::Greater,
                                 (false, true) => std::cmp::Ordering::Less,
                                 _ => directed(a.size, b.size),
-                            }
-                        }),
-                    },
-                }
-            });
+                            },
+                            _ => directed(a.seeders, b.seeders).then_with(|| {
+                                match (a.size < 0, b.size < 0) {
+                                    (true, false) => std::cmp::Ordering::Greater,
+                                    (false, true) => std::cmp::Ordering::Less,
+                                    _ => directed(a.size, b.size),
+                                }
+                            }),
+                        },
+                    }
+                }),
+            }
 
             let rows: Vec<TorrentHit> = list
                 .iter()
@@ -1162,16 +1169,38 @@ fn wire_torrents(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>
                     seeders: if r.seeders >= 0 { r.seeders.to_string().into() } else { "?".into() },
                     leechers: if r.leechers >= 0 { r.leechers.to_string().into() } else { "?".into() },
                     site: r.engine.as_str().into(),
-                    date: fmt::search_date(&r.pub_date).into(),
+                    date: fmt::search_date_at(&r.pub_date, &now).into(),
                     magnet: r.link.as_str().into(),
                     desc_link: r.desc_link.as_str().into(),
                     info_hash: r.info_hash.as_str().into(),
                 })
                 .collect();
-            let total = raw_hits.lock().unwrap_or_else(|e| e.into_inner()).len();
             let shown = rows.len();
-            *shown_hits.lock().unwrap_or_else(|e| e.into_inner()) = list;
-            t.set_hits(Rc::new(VecModel::from(rows)).into());
+            *shown_hits.lock().unwrap_or_else(|e| e.into_inner()) = list.iter().map(|h| (*h).clone()).collect();
+            {
+                // Keep one model and update rows in place where the count is unchanged,
+                // like the downloads list does, instead of rebuilding every row element.
+                let mut slot = hits_model.borrow_mut();
+                match &*slot {
+                    Some(m) if m.row_count() == shown => {
+                        for (i, row) in rows.into_iter().enumerate() {
+                            if m.row_data(i).as_ref() != Some(&row) {
+                                m.set_row_data(i, row);
+                            }
+                        }
+                        t.set_hits(ModelRc::from(m.clone()));
+                    }
+                    Some(m) => {
+                        m.set_vec(rows);
+                        t.set_hits(ModelRc::from(m.clone()));
+                    }
+                    None => {
+                        let m = Rc::new(VecModel::from(rows));
+                        t.set_hits(ModelRc::from(m.clone()));
+                        *slot = Some(m);
+                    }
+                }
+            }
             t.set_result_count(if total == 0 {
                 SharedString::new()
             } else if shown == total {
