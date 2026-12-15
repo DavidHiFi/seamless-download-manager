@@ -214,7 +214,7 @@ export component MenuRow inherits Rectangle {
     callback clicked();
 
     height: 32px;
-    border-radius: 10px;
+    border-radius: Mocha.r-box;
     border-width: 2px;
     border-color: current ? Mocha.lavender : transparent;
     background: transparent;
@@ -364,14 +364,14 @@ export component Bar inherits Rectangle {
 export component Chip inherits Rectangle {
     in property <string> text;
     in property <color> tone: Mocha.subtext0;
-    height: 22px;
-    border-radius: 11px;
+    height: 28px;
+    border-radius: Mocha.r-box;
     border-width: 2px;
     border-color: tone.with-alpha(0.45);
     background: tone.with-alpha(0.12);
     HorizontalLayout {
-        padding-left: 9px;
-        padding-right: 9px;
+        padding-left: 12px;
+        padding-right: 12px;
         Text {
             text: root.text;
             color: root.tone;

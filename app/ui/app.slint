@@ -513,10 +513,11 @@ component Sidebar inherits Rectangle {
                 toggle-box := Rectangle {
                     width: 20px;
                     height: 30px;
-                    border-radius: 8px;
+                    border-radius: Mocha.r-box;
                     border-width: 2px;
                     border-color: transparent;
-                    HoverEdge { border-radius: parent.border-radius; lit: tb.has-hover; }
+                    HoverEdge { border-radius: parent.border-radius; lit: tb.has-hover && !tb.pressed; }
+                    PressEdge { border-radius: parent.border-radius; lit: tb.pressed; }
                     Text {
                         width: 20px;
                         height: 30px;
@@ -600,14 +601,8 @@ component ListHeader inherits Rectangle {
     in property <bool> show-speed;
     in property <bool> show-eta;
     in property <bool> show-added;
-    height: 34px;
-    border-radius: Mocha.r-box;
-    border-width: 2px;
-    border-color: transparent;
-
-    // The whole column strip lights its edge on hover, the same ring as every other box.
-    ht := TouchArea { }
-    HoverEdge { border-radius: root.border-radius; lit: ht.has-hover; }
+    // Flat like the search results header: labels only, no ring that promises a click.
+    height: 30px;
 
     HorizontalLayout {
         // Matches the rows: row x offset + icon + row padding on the left, row padding plus the scrollbar reserve on the right.
@@ -615,15 +610,15 @@ component ListHeader inherits Rectangle {
         padding-right: 32px;
         spacing: 12px;
         Text { text: "Name"; horizontal-stretch: 1; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; }
-        if root.show-size: Rectangle { width: 1px; vertical-stretch: 1; background: Mocha.surface0.with-alpha(0.55); }
+        if root.show-size: ColumnLine { }
         if root.show-size: Text { text: "Size"; width: 96px; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: right; }
-        Rectangle { width: 1px; vertical-stretch: 1; background: Mocha.surface0.with-alpha(0.55); }
+        ColumnLine { }
         Text { text: "Status"; width: 132px; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; }
-        if root.show-speed: Rectangle { width: 1px; vertical-stretch: 1; background: Mocha.surface0.with-alpha(0.55); }
+        if root.show-speed: ColumnLine { }
         if root.show-speed: Text { text: "Speed"; width: 92px; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: right; }
-        if root.show-eta: Rectangle { width: 1px; vertical-stretch: 1; background: Mocha.surface0.with-alpha(0.55); }
+        if root.show-eta: ColumnLine { }
         if root.show-eta: Text { text: "Time left"; width: 82px; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: right; }
-        if root.show-added: Rectangle { width: 1px; vertical-stretch: 1; background: Mocha.surface0.with-alpha(0.55); }
+        if root.show-added: ColumnLine { }
         if root.show-added: Text { text: "Added"; width: 108px; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: right; }
     }
 }
@@ -637,7 +632,7 @@ component DownloadRow inherits Rectangle {
     in property <bool> show-added;
     callback menu(length, length);
 
-    height: 52px;
+    height: 48px;
     border-radius: Mocha.r-box;
     background: transparent;
     border-width: 2px;
@@ -659,14 +654,14 @@ component DownloadRow inherits Rectangle {
     property <color> tone-color: item.tone == 1 ? Mocha.green : item.tone == 2 ? Mocha.blue : item.tone == 3 ? Mocha.peach : item.tone == 4 ? Mocha.red : item.tone == 5 ? Mocha.yellow : Mocha.subtext0;
 
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
+        padding-left: 12px;
+        padding-right: 12px;
         spacing: 12px;
         Text {
             text: root.item.icon;
             width: 18px;
             color: root.item.finished ? Mocha.subtext0 : Mocha.blue;
-            font-size: 15px;
+            font-size: Mocha.fs-row;
             vertical-alignment: center;
             horizontal-alignment: center;
         }
@@ -691,23 +686,23 @@ component DownloadRow inherits Rectangle {
                 overflow: elide;
             }
         }
-        if root.show-size: Rectangle { width: 1px; vertical-stretch: 1; background: Mocha.surface0.with-alpha(0.55); }
-        if root.show-size: Text { text: root.item.size; width: 96px; color: Mocha.subtext1; font-size: Mocha.fs-body; vertical-alignment: center; horizontal-alignment: right; overflow: elide; }
-        Rectangle { width: 1px; vertical-stretch: 1; background: Mocha.surface0.with-alpha(0.55); }
+        if root.show-size: ColumnLine { }
+        if root.show-size: Text { text: root.item.size; width: 96px; color: Mocha.subtext1; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: right; overflow: elide; }
+        ColumnLine { }
         Text {
             text: root.item.status;
             width: 132px;
             color: root.tone-color;
-            font-size: Mocha.fs-body;
+            font-size: Mocha.fs-small;
             vertical-alignment: center;
             overflow: elide;
         }
-        if root.show-speed: Rectangle { width: 1px; vertical-stretch: 1; background: Mocha.surface0.with-alpha(0.55); }
-        if root.show-speed: Text { text: root.item.speed; width: 92px; color: Mocha.subtext1; font-size: Mocha.fs-body; vertical-alignment: center; horizontal-alignment: right; }
-        if root.show-eta: Rectangle { width: 1px; vertical-stretch: 1; background: Mocha.surface0.with-alpha(0.55); }
-        if root.show-eta: Text { text: root.item.eta; width: 82px; color: Mocha.subtext1; font-size: Mocha.fs-body; vertical-alignment: center; horizontal-alignment: right; }
-        if root.show-added: Rectangle { width: 1px; vertical-stretch: 1; background: Mocha.surface0.with-alpha(0.55); }
-        if root.show-added: Text { text: root.item.added; width: 108px; color: Mocha.subtext0; font-size: Mocha.fs-body; vertical-alignment: center; horizontal-alignment: right; overflow: elide; }
+        if root.show-speed: ColumnLine { }
+        if root.show-speed: Text { text: root.item.speed; width: 92px; color: Mocha.subtext1; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: right; }
+        if root.show-eta: ColumnLine { }
+        if root.show-eta: Text { text: root.item.eta; width: 82px; color: Mocha.subtext1; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: right; }
+        if root.show-added: ColumnLine { }
+        if root.show-added: Text { text: root.item.added; width: 108px; color: Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; horizontal-alignment: right; overflow: elide; }
     }
 
     ta := TouchArea {
@@ -729,14 +724,8 @@ component DownloadRow inherits Rectangle {
 component Toolbar inherits Rectangle {
     in property <bool> compact;
     in property <bool> narrow;
+    // Flat, like the search page's own controls: no second slab over the list card.
     height: 56px;
-    background: Mocha.dock;
-    border-radius: Mocha.r-card;
-    border-width: 2px;
-    border-color: Mocha.edge;
-
-    bar-ta := TouchArea { }
-    HoverEdge { border-radius: root.border-radius; lit: bar-ta.has-hover; }
 
     HorizontalLayout {
         padding: 9px;
@@ -908,10 +897,10 @@ component ListPage inherits Rectangle {
                 x: 0;
                 width: parent.width - 18px;
                 height: parent.height;
-                content-height: Ui.rows.length * 54px + 12px;
+                content-height: Ui.rows.length * 50px + 12px;
                 for r[i] in Ui.rows: DownloadRow {
                     x: 6px;
-                    y: 6px + i * 54px;
+                    y: 6px + i * 50px;
                     width: flick.width - 6px;
                     item: r;
                     index: i;
@@ -941,7 +930,7 @@ component ListPage inherits Rectangle {
                 spacing: 8px;
                 padding: 24px;
                 Text { text: Glyph.download; font-size: 30px; color: Mocha.surface2; horizontal-alignment: center; }
-                Text { text: Ui.empty-title; font-size: 16px; color: Mocha.text; horizontal-alignment: center; wrap: word-wrap; }
+                Text { text: Ui.empty-title; font-size: Mocha.fs-title; color: Mocha.text; horizontal-alignment: center; wrap: word-wrap; }
                 Text { text: Ui.empty-hint; font-size: Mocha.fs-body; color: Mocha.subtext0; horizontal-alignment: center; wrap: word-wrap; }
             }
         }
@@ -983,16 +972,17 @@ component SettingsTabChip inherits Rectangle {
     in property <string> text;
     in property <bool> current;
     callback picked();
-    height: 32px;
-    border-radius: 16px;
+    height: 28px;
+    border-radius: Mocha.r-box;
     border-width: 2px;
     border-color: current ? Mocha.lavender : Mocha.edge;
-    background: Mocha.base.with-alpha(0.72);
+    background: current ? Mocha.lavender.with-alpha(0.14) : Mocha.base.with-alpha(0.72);
     animate border-color { duration: Mocha.fast; easing: ease-out; }
+    animate background { duration: Mocha.fast; easing: ease-out; }
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        Text { text: root.text; color: root.current ? Mocha.text : Mocha.subtext0; font-size: Mocha.fs-body; vertical-alignment: center; }
+        padding-left: 12px;
+        padding-right: 12px;
+        Text { text: root.text; color: root.current ? Mocha.text : Mocha.subtext0; font-size: Mocha.fs-small; vertical-alignment: center; }
     }
     HoverEdge { border-radius: root.border-radius; lit: ta.has-hover && !ta.pressed; }
     PressEdge { border-radius: root.border-radius; lit: ta.pressed; }
@@ -1036,7 +1026,6 @@ component SettingsPage inherits Rectangle {
             if Prefs.tab == 0 || Prefs.tab == 1 || Prefs.tab == 2: HorizontalLayout {
                 spacing: 14px;
                 if Prefs.tab == 0 || Prefs.tab == 1: Card {
-                    interactive: true;
                     horizontal-stretch: 1;
                     VerticalLayout {
                         padding: 18px;
@@ -1085,7 +1074,6 @@ component SettingsPage inherits Rectangle {
                     }
                 }
                 if Prefs.tab == 0 || Prefs.tab == 2: Card {
-                    interactive: true;
                     horizontal-stretch: 1;
                     VerticalLayout {
                         padding: 18px;
@@ -1136,7 +1124,6 @@ component SettingsPage inherits Rectangle {
             }
 
             if Prefs.tab == 0 || Prefs.tab == 2: Card {
-                interactive: true;
                 VerticalLayout {
                     padding: 18px;
                     spacing: 6px;
@@ -1207,7 +1194,6 @@ component SettingsPage inherits Rectangle {
             if Prefs.tab == 0 || Prefs.tab == 3 || Prefs.tab == 4: HorizontalLayout {
                 spacing: 14px;
                 if Prefs.tab == 0 || Prefs.tab == 3: Card {
-                    interactive: true;
                     horizontal-stretch: 1;
                     VerticalLayout {
                         padding: 18px;
@@ -1261,7 +1247,6 @@ component SettingsPage inherits Rectangle {
                     }
                 }
                 if Prefs.tab == 0 || Prefs.tab == 4: Card {
-                    interactive: true;
                     horizontal-stretch: 1;
                     VerticalLayout {
                         padding: 18px;
@@ -1318,7 +1303,6 @@ component SettingsPage inherits Rectangle {
             if Prefs.tab == 0 || Prefs.tab == 5: HorizontalLayout {
                 spacing: 14px;
                 Card {
-                    interactive: true;
                     horizontal-stretch: 1;
                     VerticalLayout {
                         padding: 18px;
@@ -1362,7 +1346,6 @@ component SettingsPage inherits Rectangle {
                     }
                 }
                 Card {
-                    interactive: true;
                     horizontal-stretch: 1;
                     VerticalLayout {
                         padding: 18px;
@@ -1411,7 +1394,6 @@ component SettingsPage inherits Rectangle {
             }
 
             if Prefs.tab == 0 || Prefs.tab == 3: Card {
-                interactive: true;
                 VerticalLayout {
                     padding: 18px;
                     spacing: 6px;
@@ -1464,11 +1446,12 @@ component DayChip inherits Rectangle {
     callback toggled();
     width: 40px;
     height: 28px;
-    border-radius: 14px;
+    border-radius: Mocha.r-box;
     border-width: 2px;
     border-color: on ? Mocha.lavender : Mocha.edge;
-    background: Mocha.base.with-alpha(0.72);
+    background: on ? Mocha.lavender.with-alpha(0.14) : Mocha.base.with-alpha(0.72);
     animate border-color { duration: Mocha.fast; easing: ease-out; }
+    animate background { duration: Mocha.fast; easing: ease-out; }
     HoverEdge { border-radius: root.border-radius; lit: ta.has-hover && !ta.pressed; }
     PressEdge { border-radius: root.border-radius; lit: ta.pressed; }
     Text { text: root.text; color: root.on ? Mocha.text : Mocha.subtext0; font-size: Mocha.fs-small; horizontal-alignment: center; vertical-alignment: center; }
@@ -1934,7 +1917,7 @@ component TorrentsPage inherits Rectangle {
                 spacing: 10px;
                 padding: 24px;
                 Text { text: Glyph.magnet; font-size: 30px; color: Mocha.surface2; horizontal-alignment: center; }
-                Text { text: "Search across every plugin"; font-size: 16px; color: Mocha.text; horizontal-alignment: center; }
+                Text { text: "Search across every plugin"; font-size: Mocha.fs-title; color: Mocha.text; horizontal-alignment: center; }
                 Text { text: "Searches every plugin and indexer you have on. Double-click any result or press Get to start downloading."; font-size: Mocha.fs-body; color: Mocha.subtext0; horizontal-alignment: center; wrap: word-wrap; }
                 HorizontalLayout {
                     alignment: center;
@@ -1976,7 +1959,6 @@ component AboutPage inherits Rectangle {
             padding-bottom: 30px;
             spacing: 14px;
             Card {
-                interactive: true;
                 VerticalLayout {
                     padding: 22px;
                     spacing: 10px;
@@ -2021,7 +2003,6 @@ component AboutPage inherits Rectangle {
             HorizontalLayout {
                 spacing: 14px;
                 Card {
-                    interactive: true;
                     horizontal-stretch: 1;
                     VerticalLayout {
                         padding: 22px;
@@ -2035,7 +2016,6 @@ component AboutPage inherits Rectangle {
                     }
                 }
                 Card {
-                    interactive: true;
                     horizontal-stretch: 1;
                     VerticalLayout {
                         padding: 22px;
@@ -2478,10 +2458,10 @@ component PluginsDialog inherits Sheet {
                 y: 4px + i * 46px;
                 width: pflick.width - 6px;
                 height: 42px;
-                border-radius: 10px;
+                border-radius: Mocha.r-box;
                 border-width: 2px;
-                border-color: Mocha.edge;
-                background: Mocha.base.with-alpha(0.55);
+                border-color: transparent;
+                background: transparent;
                 HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
