@@ -13,6 +13,7 @@ A standalone Rust download manager app (not a Windhawk mod) with a built-in torr
 - Build only through `heavy.py run`; exit 75 means retry later, never go round it.
 - The running copy holds the single-instance lock: back up, stop the running copy, then swap files.
 - Capture the app with PrintWindow off-screen; it starts hidden in the tray and must never be brought to the front.
+- Keep the window responding: draw only the rows on screen and never do file, network or plugin work on the window's thread. `app\src\window_tests.rs` must pass before every install.
 - Never commit API keys: `jackett.json` and `prowlarr.json` stay out of `plugins\`.
 
 ## Notes

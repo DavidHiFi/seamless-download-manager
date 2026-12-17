@@ -6,6 +6,8 @@ mod fmt;
 mod inbox;
 mod tray;
 mod win;
+#[cfg(test)]
+mod window_tests;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -1245,17 +1247,6 @@ fn wire_torrents(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>
             let data_dir = manager.data_dir().to_path_buf();
             let search_settings = manager.settings().search.clone();
             let scope_idx = t.get_scope();
-            let scope = match scope_idx {
-                0 => "enabled".to_string(),
-                1 => "all".to_string(),
-                n => {
-                    let plugins = sdm_core::search_plugins::list_plugins(&data_dir, &search_settings);
-                    plugins
-                        .get((n - 2) as usize)
-                        .map(|p| p.id.clone())
-                        .unwrap_or_else(|| "enabled".into())
-                }
-            };
             let gen_id = search_gen.fetch_add(1, Ordering::SeqCst) + 1;
             t.set_busy(true);
             t.set_note(SharedString::new());
@@ -1265,6 +1256,18 @@ fn wire_torrents(app: &AppWindow, view: &Rc<RefCell<View>>, shared: &Arc<Shared>
 
             let (weak, raw_hits, search_gen) = (weak.clone(), raw_hits.clone(), search_gen.clone());
             tokio::spawn(async move {
+                // Reads every plugin file, so it stays off the window's thread.
+                let scope = match scope_idx {
+                    0 => "enabled".to_string(),
+                    1 => "all".to_string(),
+                    n => {
+                        let plugins = sdm_core::search_plugins::list_plugins(&data_dir, &search_settings);
+                        plugins
+                            .get((n - 2) as usize)
+                            .map(|p| p.id.clone())
+                            .unwrap_or_else(|| "enabled".into())
+                    }
+                };
                 let res = sdm_core::search_plugins::search(&data_dir, &search_settings, &query, &cat, &scope).await;
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     if search_gen.load(Ordering::SeqCst) != gen_id {

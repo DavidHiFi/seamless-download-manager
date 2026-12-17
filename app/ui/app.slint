@@ -905,19 +905,26 @@ component ListPage inherits Rectangle {
                 width: parent.width - 18px;
                 height: parent.height;
                 content-height: Ui.rows.length * 50px + 12px;
-                for r[i] in Ui.rows: DownloadRow {
+                // Only the rows on screen exist; building every row froze the window on long lists.
+                property <int> row-count: min(Ui.rows.length, ceil(self.height / 50px) + 2);
+                property <int> first-row: clamp(floor((-self.content-y - 6px) / 50px), 0, max(0, Ui.rows.length - self.row-count));
+                property <length> lowest-y: min(0px, self.height - self.content-height);
+                // A list that got shorter must not stay scrolled past its end.
+                changed lowest-y => { if self.content-y < self.lowest-y { self.content-y = self.lowest-y; } }
+                for n in flick.row-count: DownloadRow {
+                    property <int> i: flick.first-row + n;
                     x: 6px;
-                    y: 6px + i * 50px;
+                    y: 6px + self.i * 50px;
                     width: flick.width - 6px;
-                    item: r;
-                    index: i;
+                    item: Ui.rows[self.i];
+                    index: self.i;
                     show-size: root.show-size;
                     show-speed: root.show-speed;
                     show-eta: root.show-eta;
                     show-added: root.show-added;
                     menu(mx, my) => {
                         keys.focus();
-                        Ui.row-menu(i);
+                        Ui.row-menu(self.i);
                         root.menu-x = self.x + mx + flick.content-x;
                         root.menu-y = self.y + my + flick.content-y + 35px;
                         menu.show();
@@ -1889,12 +1896,19 @@ component TorrentsPage inherits Rectangle {
                 height: parent.height;
                 visible: !TorrentBox.busy && TorrentBox.hits.length > 0;
                 content-height: TorrentBox.hits.length * 50px + 12px;
-                for hit[i] in TorrentBox.hits: TorrentRow {
+                // Only the rows on screen exist; building up to 5,000 rows froze the window after a search.
+                property <int> row-count: min(TorrentBox.hits.length, ceil(self.height / 50px) + 2);
+                property <int> first-row: clamp(floor((-self.content-y - 6px) / 50px), 0, max(0, TorrentBox.hits.length - self.row-count));
+                property <length> lowest-y: min(0px, self.height - self.content-height);
+                // A filter that shortens the list must not leave it scrolled past its end.
+                changed lowest-y => { if self.content-y < self.lowest-y { self.content-y = self.lowest-y; } }
+                for n in flick.row-count: TorrentRow {
+                    property <int> i: flick.first-row + n;
                     x: 6px;
-                    y: 6px + i * 50px;
+                    y: 6px + self.i * 50px;
                     width: flick.width - 6px;
-                    hit: hit;
-                    index: i;
+                    hit: TorrentBox.hits[self.i];
+                    index: self.i;
                     show-extra: root.width >= 760px;
                     show-size: root.show-size;
                     show-seeds: root.show-seeds;

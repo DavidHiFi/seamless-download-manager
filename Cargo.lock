@@ -5949,6 +5949,7 @@ dependencies = [
  "arboard",
  "chrono",
  "embed-resource",
+ "i-slint-backend-testing",
  "raw-window-handle",
  "reqwest 0.12.28",
  "rfd",
