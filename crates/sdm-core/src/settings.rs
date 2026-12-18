@@ -287,20 +287,6 @@ pub struct Settings {
     /// The left sidebar is open, and how wide it was dragged.
     pub sidebar_open: bool,
     pub sidebar_width: u32,
-    /// The typing caret: blue to mauve instead of one colour.
-    pub caret_gradient: bool,
-    /// Top colour of the caret, as #rrggbb.
-    pub caret_top: String,
-    /// Bottom colour of the caret, as #rrggbb.
-    pub caret_bottom: String,
-    /// Caret width in pixels, 1 to 4.
-    pub caret_width: u32,
-    /// Space between the caret and the letter beside it, in pixels, 2 to 4.
-    pub caret_gap: u32,
-    /// The caret fades in and out.
-    pub caret_blink: bool,
-    /// One full fade, in milliseconds, 400 to 3000.
-    pub caret_blink_ms: u32,
     /// Torrent engine settings (seeding, ports, limits, incomplete folder, RSS).
     pub torrent: TorrentSettings,
     /// Torrent & plugin search settings (nova3 Python plugins, Prowlarr, Jackett).
@@ -381,13 +367,6 @@ impl Default for Settings {
             window: None,
             sidebar_open: true,
             sidebar_width: 236,
-            caret_gradient: true,
-            caret_top: "#89b4fa".into(),
-            caret_bottom: "#cba6f7".into(),
-            caret_width: 2,
-            caret_gap: 3,
-            caret_blink: true,
-            caret_blink_ms: 1150,
             torrent: TorrentSettings::default(),
             search: SearchSettings::default(),
         }

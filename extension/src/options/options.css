@@ -43,10 +43,3 @@
   transition: opacity 150ms ease;
 }
 .saved.show { opacity: 1; }
-
-.pair.even { grid-template-columns: 1fr 1fr; }
-.val { font-size: 13px; color: var(--subtext0); white-space: nowrap; }
-.range { width: 100%; accent-color: var(--blue); margin: 4px 0; cursor: pointer; }
-.range:disabled { opacity: .4; cursor: default; }
-.swatch { width: 14px; height: 14px; border-radius: 4px; margin-right: 12px; flex: none; border: 1px solid var(--surface1); }
-.field input.bad { color: var(--red); }

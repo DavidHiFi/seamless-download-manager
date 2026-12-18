@@ -1,81 +1,7 @@
-// The owner's typing caret: a 2px bar, rounded ends, blue to mauve from top to bottom,
-// a calm fade, and a small gap in front of the first letter or the placeholder.
-// One copy of this file is shared by every Slint app (Download Manager, Deck).
-// Slint's own caret cannot take a colour or a gradient, so the TextInput draws none
-// (text-cursor-width: 0) and this bar is drawn at the spot the TextInput reports.
+// The inside of a one-line text box: placeholder, text and selection, with Slint's own
+// ordinary text cursor. The caller draws the box (fill, edge, hover) and sizes this to it.
+// Download Manager and Deck each keep a copy of this file.
 
-export global CaretLook {
-    in-out property <bool> gradient: true;
-    in-out property <color> top: #89b4fa;
-    in-out property <color> bottom: #cba6f7;
-    in-out property <length> width: 2px;
-    // Space between the bar and the letter next to it.
-    in-out property <length> gap: 3px;
-    in-out property <bool> blink: true;
-    // One full fade cycle, in milliseconds.
-    in-out property <int> blink-ms: 1150;
-    // Bar height as a multiple of the font size.
-    in-out property <float> height-factor: 1.3;
-    // How far the text and the placeholder start after the box padding.
-    out property <length> lead: self.width + self.gap;
-}
-
-export component GradientCaret inherits Rectangle {
-    // The box has focus, is enabled and nothing is selected.
-    in property <bool> active;
-    in property <length> font-size;
-    // Where the text cursor is, measured from the left edge of the text area
-    // (the TextInput's x plus the x it reports).
-    in property <length> cursor-x;
-    // The cursor is in front of the first letter (or the box is empty).
-    in property <bool> at-start;
-    // The cursor is after the last letter.
-    in property <bool> at-end;
-
-    // Call on every key and every move: the bar goes solid again, then fades.
-    public function restart() { root.ticks = 0; }
-
-    property <int> ticks;
-    property <int> step-ms: 33;
-    property <float> phase: CaretLook.blink-ms > 0 ? Math.mod(root.ticks * root.step-ms, CaretLook.blink-ms) / CaretLook.blink-ms : 0;
-    // Full 0 to 18 percent, easing out to gone at 50, gone until 68, easing back to full at 100.
-    property <float> fade-out: Math.min(1, Math.max(0, (root.phase - 0.18) / 0.32));
-    property <float> fade-in: Math.min(1, Math.max(0, (root.phase - 0.68) / 0.32));
-    property <float> level: root.phase < 0.5
-        ? 1 - root.fade-out * root.fade-out * (3 - 2 * root.fade-out)
-        : root.fade-in * root.fade-in * (3 - 2 * root.fade-in);
-
-    property <length> bar-height: Math.min(root.height - 4px, root.font-size * CaretLook.height-factor);
-
-    Timer {
-        interval: 33ms;
-        running: root.active && CaretLook.blink;
-        triggered => { root.ticks += 1; }
-    }
-
-    visible: root.active;
-    background: transparent;
-
-    Rectangle {
-        // In front of the first letter the bar sits at the very start, with the gap before the text.
-        // After the last letter it sits the gap away. Between letters it centres on the seam.
-        x: root.at-start ? 0px
-            : root.at-end ? root.cursor-x + CaretLook.gap
-            : root.cursor-x - CaretLook.width / 2;
-        y: (root.height - self.height) / 2;
-        width: CaretLook.width;
-        height: root.bar-height;
-        border-radius: CaretLook.width / 2;
-        background: @linear-gradient(180deg, CaretLook.top 0%, (CaretLook.gradient ? CaretLook.bottom : CaretLook.top) 100%);
-        opacity: CaretLook.blink ? root.level : 1;
-    }
-}
-
-// A one-line text box body: placeholder, text, selection and the gradient caret.
-// The caller draws the box (fill, edge, hover) and sizes this to the inside of it.
-// The text and the placeholder start `CaretLook.lead` after the left edge of this
-// component, so a caller keeps its old text position by moving the left edge back
-// by that much.
 export component CaretInput inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder;
@@ -101,8 +27,8 @@ export component CaretInput inherits Rectangle {
     background: transparent;
 
     Text {
-        x: CaretLook.lead;
-        width: parent.width - CaretLook.lead;
+        x: 0;
+        width: parent.width;
         height: parent.height;
         text: root.placeholder;
         color: root.placeholder-color;
@@ -114,18 +40,16 @@ export component CaretInput inherits Rectangle {
     }
     input := TextInput {
         property <length> scroll-x;
-        property <length> cur-x;
-        property <length> tail: CaretLook.gap + CaretLook.width + 1px;
-        x: CaretLook.lead + min(0px, max(parent.width - CaretLook.lead - self.width - self.tail, self.scroll-x));
-        width: max(parent.width - CaretLook.lead - self.tail, self.preferred-width);
+        // Room for the cursor after the last letter.
+        property <length> tail: 2px;
+        x: min(0px, max(parent.width - self.width - self.tail, self.scroll-x));
+        width: max(parent.width - self.tail, self.preferred-width);
         height: parent.height;
         cursor-position-changed(pos) => {
-            self.cur-x = pos.x;
-            caret.restart();
             if pos.x + self.scroll-x < 0px {
                 self.scroll-x = -pos.x;
-            } else if pos.x + self.scroll-x > parent.width - CaretLook.lead - self.tail {
-                self.scroll-x = parent.width - CaretLook.lead - self.tail - pos.x;
+            } else if pos.x + self.scroll-x > parent.width - self.tail {
+                self.scroll-x = parent.width - self.tail - pos.x;
             }
         }
         text <=> root.text;
@@ -136,21 +60,9 @@ export component CaretInput inherits Rectangle {
         font-family: root.font-family;
         font-size: root.font-size;
         vertical-alignment: center;
-        // Slint's own bar cannot be coloured; the GradientCaret below draws the real one.
-        text-cursor-width: 0px;
         selection-background-color: root.selection-background;
         selection-foreground-color: root.selection-foreground;
         accepted => { root.accepted(self.text); }
-        edited => { caret.restart(); root.edited(self.text); }
-    }
-    caret := GradientCaret {
-        width: parent.width;
-        height: parent.height;
-        // Hidden while text is selected (the selection colour shows it).
-        active: input.has-focus && root.enabled && input.cursor-position-byte-offset == input.anchor-position-byte-offset;
-        font-size: root.font-size;
-        at-start: input.cur-x < 0.5px;
-        at-end: root.text != "" && abs(input.cur-x - input.preferred-width) < 1.5px;
-        cursor-x: input.x + input.cur-x;
+        edited => { root.edited(self.text); }
     }
 }

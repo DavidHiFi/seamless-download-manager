@@ -94,7 +94,7 @@ gui exit             close the app
 Needs Rust 1.85 or newer on Windows (64-bit).
 
 ```powershell
-cargo test --release --workspace
+cargo test --workspace   # a debug build: the window tests find rows by the names only debug builds keep
 cargo build --release --workspace
 # The installer packs the release programs, so build it after them:
 $env:SDM_SETUP_REQUIRE_PAYLOAD = "1"; cargo build --release -p sdm-setup

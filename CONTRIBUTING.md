@@ -24,7 +24,7 @@ Open an issue that describes what you want to do and why. A screenshot or a mock
 3. Before you push, run these and make sure they pass:
    ```powershell
    cargo clippy --workspace --all-targets
-   cargo test --release --workspace
+   cargo test --workspace   # a debug build: the window tests find rows by the names only debug builds keep
    node --test extension/tests
    ```
 4. Keep each pull request to one change, and say in the description how you tested it.

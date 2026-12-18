@@ -5,7 +5,6 @@ import { Mocha, Glyph } from "theme.slint";
 import { Button, Card, Switch, Field, Dropdown, Bar, Chip, ScrollThumb, SettingRow, SectionTitle, MenuPanel, MenuRow, HoverEdge, PressEdge } from "widgets.slint";
 
 export { Mocha }
-export { CaretLook } from "caret.slint";
 
 export struct Row {
     id: int,
@@ -127,15 +126,6 @@ export global Prefs {
     in-out property <bool> tray;
     in-out property <bool> start-hidden;
     in-out property <float> tint;
-    // The typing caret. Applied as you type here; saved with the rest.
-    in-out property <bool> caret-gradient: true;
-    in-out property <string> caret-top: "#89b4fa";
-    in-out property <string> caret-bottom: "#cba6f7";
-    in-out property <string> caret-width: "2";
-    in-out property <string> caret-gap: "3";
-    in-out property <bool> caret-blink: true;
-    in-out property <string> caret-blink-ms: "1150";
-    callback caret-reset();
     callback changed();
     callback save();
     callback reset();
@@ -1364,7 +1354,7 @@ component SettingsPage inherits Rectangle {
                     VerticalLayout {
                         padding: 18px;
                         spacing: 6px;
-                        SectionTitle { text: "WINDOW, GLASS & TYPING CARET"; }
+                        SectionTitle { text: "WINDOW & GLASS"; }
                         SettingRow {
                             title: "Start with Windows";
                             Switch { checked <=> Prefs.autostart; toggled => { Prefs.changed(); } }
@@ -1381,27 +1371,6 @@ component SettingsPage inherits Rectangle {
                             title: "Glass tint strength (18 to 88%)";
                             hint: "Applies to the title bar and the window.";
                             NumberField { text <=> Prefs.tint-text; }
-                        }
-                        SettingRow {
-                            title: "Gradient typing caret";
-                            hint: "Blue to mauve bar in every typing box.";
-                            Switch { checked <=> Prefs.caret-gradient; toggled => { Prefs.changed(); } }
-                        }
-                        SettingRow {
-                            title: "Caret width & gap (px)";
-                            HorizontalLayout {
-                                spacing: 6px;
-                                NumberField { text <=> Prefs.caret-width; max-width: 64px; }
-                                NumberField { text <=> Prefs.caret-gap; max-width: 64px; }
-                            }
-                        }
-                        SettingRow {
-                            title: "Caret fade blink";
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Switch { checked <=> Prefs.caret-blink; toggled => { Prefs.changed(); } }
-                                Button { text: "Reset caret"; icon: Glyph.refresh; clicked => { Prefs.caret-reset(); } }
-                            }
                         }
                     }
                 }

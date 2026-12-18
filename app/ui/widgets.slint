@@ -1,5 +1,5 @@
 import { Mocha, Glyph } from "theme.slint";
-import { CaretLook, CaretInput } from "caret.slint";
+import { CaretInput } from "caret.slint";
 
 // The 2px gradient ring drawn over a box's resting edge, faded in so nothing jumps.
 export component HoverEdge inherits Rectangle {
@@ -176,10 +176,9 @@ export component Field inherits Rectangle {
     }
 
     HorizontalLayout {
-        // The text starts where it always did: the caret and its gap use the old padding.
-        padding-left: root.icon == "" ? max(2px, 11px - CaretLook.lead) : 11px;
+        padding-left: 11px;
         padding-right: 11px;
-        spacing: max(2px, 8px - CaretLook.lead);
+        spacing: 8px;
         if root.icon != "": Text {
             text: root.icon;
             width: 16px;

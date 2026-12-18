@@ -1786,14 +1786,6 @@ fn load_prefs(app: &AppWindow, manager: &Arc<Manager>) {
     p.set_search_jackett_key(s.search.jackett_api_key.as_str().into());
     p.set_search_flaresolverr_url(s.search.flaresolverr_url.as_str().into());
     p.set_search_python(s.search.python_path.as_str().into());
-    p.set_caret_gradient(s.caret_gradient);
-    p.set_caret_top(s.caret_top.as_str().into());
-    p.set_caret_bottom(s.caret_bottom.as_str().into());
-    p.set_caret_width(s.caret_width.to_string().into());
-    p.set_caret_gap(s.caret_gap.to_string().into());
-    p.set_caret_blink(s.caret_blink);
-    p.set_caret_blink_ms(s.caret_blink_ms.to_string().into());
-    apply_caret(app);
     extras::load_prefs(app, &s);
     p.set_helpers_status("Checking...".into());
     {
@@ -1824,38 +1816,6 @@ fn load_prefs(app: &AppWindow, manager: &Arc<Manager>) {
 }
 
 /// "#rrggbb" (the # is optional) as the cleaned text and the colour.
-fn parse_hex(text: &str) -> Option<(String, slint::Color)> {
-    let t = text.trim().trim_start_matches('#');
-    if t.len() != 6 || !t.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let v = u32::from_str_radix(t, 16).ok()?;
-    Some((format!("#{}", t.to_ascii_lowercase()), slint::Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8)))
-}
-
-/// Pushes the caret boxes on the settings page into the look every text box uses.
-/// A box that does not parse yet (half typed) keeps the last good value until it does.
-fn apply_caret(app: &AppWindow) {
-    let (p, c) = (app.global::<Prefs>(), app.global::<CaretLook>());
-    c.set_gradient(p.get_caret_gradient());
-    c.set_blink(p.get_caret_blink());
-    if let Some((_, col)) = parse_hex(&p.get_caret_top()) {
-        c.set_top(col);
-    }
-    if let Some((_, col)) = parse_hex(&p.get_caret_bottom()) {
-        c.set_bottom(col);
-    }
-    if let Ok(n) = parse_num(&p.get_caret_width(), "", 1, 4) {
-        c.set_width(n as f32);
-    }
-    if let Ok(n) = parse_num(&p.get_caret_gap(), "", 2, 4) {
-        c.set_gap(n as f32);
-    }
-    if let Ok(n) = parse_num(&p.get_caret_blink_ms(), "", 400, 3000) {
-        c.set_blink_ms(n as i32);
-    }
-}
-
 fn parse_num(text: &str, what: &str, min: u64, max: u64) -> Result<u64, String> {
     match text.trim().parse::<u64>() {
         Ok(n) if (min..=max).contains(&n) => Ok(n),
@@ -1932,13 +1892,6 @@ fn save_prefs(app: &AppWindow, manager: &Arc<Manager>) -> Result<(), String> {
     s.search.flaresolverr_url = p.get_search_flaresolverr_url().trim().to_string();
     s.search.python_path = p.get_search_python().trim().to_string();
     let new_tint = s.window_tint;
-    s.caret_gradient = p.get_caret_gradient();
-    s.caret_top = parse_hex(&p.get_caret_top()).ok_or("The caret top colour must look like #89b4fa")?.0;
-    s.caret_bottom = parse_hex(&p.get_caret_bottom()).ok_or("The caret bottom colour must look like #cba6f7")?.0;
-    s.caret_width = parse_num(&p.get_caret_width(), "The caret width", 1, 4)? as u32;
-    s.caret_gap = parse_num(&p.get_caret_gap(), "The caret gap", 2, 4)? as u32;
-    s.caret_blink = p.get_caret_blink();
-    s.caret_blink_ms = parse_num(&p.get_caret_blink_ms(), "The caret fade speed", 400, 3000)? as u32;
     extras::save_prefs(app, &mut s)?;
     let autostart = s.auto_start_on_boot;
     manager.update_settings(s).map_err(|e| format!("Could not save: {e}"))?;
@@ -1958,25 +1911,8 @@ fn wire_prefs(app: &AppWindow, view: &Rc<RefCell<View>>) {
         let weak = weak.clone();
         prefs.on_changed(move || {
             if let Some(app) = weak.upgrade() {
-                apply_caret(&app);
                 app.global::<Prefs>().set_dirty(true);
             }
-        });
-    }
-    {
-        let weak = weak.clone();
-        prefs.on_caret_reset(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let (p, d) = (app.global::<Prefs>(), sdm_core::settings::Settings::default());
-            p.set_caret_gradient(d.caret_gradient);
-            p.set_caret_top(d.caret_top.as_str().into());
-            p.set_caret_bottom(d.caret_bottom.as_str().into());
-            p.set_caret_width(d.caret_width.to_string().into());
-            p.set_caret_gap(d.caret_gap.to_string().into());
-            p.set_caret_blink(d.caret_blink);
-            p.set_caret_blink_ms(d.caret_blink_ms.to_string().into());
-            apply_caret(&app);
-            p.set_dirty(true);
         });
     }
     {

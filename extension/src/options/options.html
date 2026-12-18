@@ -133,49 +133,6 @@
       </div>
     </section>
 
-    <section class="card edge group" id="stCaret" aria-labelledby="h-caret">
-      <div class="line"><h2 id="h-caret">Typing caret</h2><button id="rcReset" class="link" type="button">Reset</button></div>
-      <label class="row">
-        <span class="label">Gradient caret</span>
-        <input class="sw" type="checkbox" data-rc="on">
-        <span class="switch edge"><span class="knob"></span></span>
-      </label>
-      <p class="hint">A slim rounded bar in the boxes you type in. Off uses the plain browser caret.</p>
-      <label class="row">
-        <span class="label">Blue to mauve gradient</span>
-        <input class="sw" type="checkbox" data-rc="gradient">
-        <span class="switch edge"><span class="knob"></span></span>
-      </label>
-      <div class="pair even">
-        <div class="block">
-          <label for="rc-top">Top colour</label>
-          <div class="field edge"><input id="rc-top" data-rc="top" data-hexc="1" type="text" maxlength="7" spellcheck="false" autocomplete="off" placeholder="#89b4fa"><span class="swatch" id="rcs-top"></span></div>
-        </div>
-        <div class="block">
-          <label for="rc-bottom">Bottom colour</label>
-          <div class="field edge"><input id="rc-bottom" data-rc="bottom" data-hexc="1" type="text" maxlength="7" spellcheck="false" autocomplete="off" placeholder="#cba6f7"><span class="swatch" id="rcs-bottom"></span></div>
-        </div>
-      </div>
-      <div class="block">
-        <div class="line"><label for="rc-width">Width</label><span class="val" id="rcv-width"></span></div>
-        <input id="rc-width" class="range" data-rc="width" type="range" min="1" max="4" step="1">
-      </div>
-      <div class="block">
-        <div class="line"><label for="rc-gap">Gap to the letters</label><span class="val" id="rcv-gap"></span></div>
-        <input id="rc-gap" class="range" data-rc="gap" type="range" min="2" max="4" step="1">
-      </div>
-      <label class="row">
-        <span class="label">Blink</span>
-        <input class="sw" type="checkbox" data-rc="blink">
-        <span class="switch edge"><span class="knob"></span></span>
-      </label>
-      <div class="block">
-        <div class="line"><label for="rc-blinkMs">Blink time</label><span class="val" id="rcv-blinkMs"></span></div>
-        <input id="rc-blinkMs" class="range" data-rc="blinkMs" type="range" min="600" max="3000" step="50">
-      </div>
-      <p class="hint">Number boxes keep the plain blue caret.</p>
-    </section>
-
     <section class="card edge group" aria-labelledby="h-priv">
       <h2 id="h-priv">Privacy</h2>
       <label class="row">
@@ -186,8 +143,6 @@
       <p class="hint">Needed for sites that ask you to sign in. Turn it off on a shared or untrusted computer.</p>
     </section>
   </main>
-  <script src="../ui/rice-caret.js"></script>
   <script type="module" src="options.js"></script>
-  <script type="module" src="caret-options.js"></script>
 </body>
 </html>
